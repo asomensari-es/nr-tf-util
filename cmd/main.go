@@ -16,11 +16,11 @@ import (
 
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 
-	"github.com/asomensari/nr-tf-util/internal/config"
-	"github.com/asomensari/nr-tf-util/internal/generator"
-	"github.com/asomensari/nr-tf-util/internal/ratelimit"
-	"github.com/asomensari/nr-tf-util/internal/resources"
-	"github.com/asomensari/nr-tf-util/internal/scanner"
+	"github.com/asomensari-es/nr-tf-util/internal/config"
+	"github.com/asomensari-es/nr-tf-util/internal/generator"
+	"github.com/asomensari-es/nr-tf-util/internal/ratelimit"
+	"github.com/asomensari-es/nr-tf-util/internal/resources"
+	"github.com/asomensari-es/nr-tf-util/internal/scanner"
 )
 
 // Version is set at build time via -ldflags "-X main.Version=v0.1.0".

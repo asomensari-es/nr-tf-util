@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/asomensari/nr-tf-util/internal/config"
-	"github.com/asomensari/nr-tf-util/internal/resources"
+	"github.com/asomensari-es/nr-tf-util/internal/config"
+	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
 // Options controls generator behaviour.

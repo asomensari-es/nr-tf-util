@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/asomensari/nr-tf-util/internal/resources"
+	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
 // mockNerdGraph satisfies the NerdGrapher interface and returns pre-canned

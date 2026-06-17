@@ -6,9 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/asomensari/nr-tf-util/internal/ratelimit"
-	"github.com/asomensari/nr-tf-util/internal/resources"
-	"github.com/asomensari/nr-tf-util/internal/scanner"
+	"github.com/asomensari-es/nr-tf-util/internal/ratelimit"
+	"github.com/asomensari-es/nr-tf-util/internal/resources"
+	"github.com/asomensari-es/nr-tf-util/internal/scanner"
 )
 
 // ── Mock fetcher ──────────────────────────────────────────────────────────────

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/asomensari/nr-tf-util/internal/ratelimit"
-	"github.com/asomensari/nr-tf-util/internal/resources"
+	"github.com/asomensari-es/nr-tf-util/internal/ratelimit"
+	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
 // Options controls scanner behaviour.

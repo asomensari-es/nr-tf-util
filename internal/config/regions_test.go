@@ -3,7 +3,7 @@ package config_test
 import (
 	"testing"
 
-	"github.com/asomensari/nr-tf-util/internal/config"
+	"github.com/asomensari-es/nr-tf-util/internal/config"
 )
 
 func TestLookup_KnownRegions(t *testing.T) {

@@ -1,4 +1,4 @@
-module github.com/asomensari/nr-tf-util
+module github.com/asomensari-es/nr-tf-util
 
 go 1.22
 
