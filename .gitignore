@@ -1,0 +1,24 @@
+# Compiled binaries
+bin/
+dist/
+
+# Generated Terraform output — review before committing
+output/
+
+# Secrets / environment
+.env
+*.env
+*.tfvars
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Go test cache
+*.test
+coverage.out
