@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - 2025-06-17
 
 ### Added
-- Initial release of `nr-tf-scanner`
+- Initial release of `nr-tf-util`
 - `import` mode: scan a New Relic account and generate Terraform `import` blocks
 - Auto-discovery of all accounts accessible to the provided API key
 - Support for regions: US, EU, FedRAMP, JP

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/asomensari/nr-tf-scanner/internal/ratelimit"
+	"github.com/asomensari/nr-tf-util/internal/ratelimit"
 )
 
 func TestNew_ZeroRPS(t *testing.T) {

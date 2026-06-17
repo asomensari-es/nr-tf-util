@@ -7,7 +7,7 @@
 
 ## Overview
 
-The current `nr-tf-scanner` (default mode) **imports** resources that already exist in New
+The current `nr-tf-util` (default mode) **imports** resources that already exist in New
 Relic into Terraform. Generate mode does the opposite: it scans **live entities** (APM
 services, infrastructure hosts, Synthetics monitors, Browser apps) and **generates new**
 Terraform configuration that creates baseline alert policies, NRQL conditions, and
@@ -21,7 +21,7 @@ configuration.
 ## Invocation
 
 ```sh
-nr-tf-scanner --mode generate \
+nr-tf-util --mode generate \
   --account-id 2883194 \
   --entity-type apm \
   --entity-type infra \
@@ -142,7 +142,7 @@ per entity type via flags.
 ## Threshold override flags
 
 ```sh
-nr-tf-scanner --mode generate \
+nr-tf-util --mode generate \
   --apm-error-rate-critical 10 \
   --apm-response-time-critical 3000 \
   --infra-cpu-critical 95
@@ -158,7 +158,7 @@ Scan only a subset of entities using `--entity-filter` (supports glob patterns):
 
 ```sh
 # Only APM apps whose names start with "Checkout" or "Payment"
-nr-tf-scanner --mode generate \
+nr-tf-util --mode generate \
   --entity-type apm \
   --entity-filter "Checkout*" \
   --entity-filter "Payment*"
@@ -174,7 +174,7 @@ Pass `--generate-dashboards` to also produce one `newrelic_one_dashboard` per en
 containing the golden signal charts (error rate, throughput, latency, saturation).
 
 ```sh
-nr-tf-scanner --mode generate --entity-type apm --generate-dashboards
+nr-tf-util --mode generate --entity-type apm --generate-dashboards
 ```
 
 Dashboard resources are written to a separate `*_dashboards.tf` file.
@@ -188,7 +188,7 @@ were previously imported, pass `--wire-notifications` to auto-generate
 `newrelic_workflow` resources that link the generated alert policies to those destinations.
 
 ```sh
-nr-tf-scanner --mode generate --wire-notifications
+nr-tf-util --mode generate --wire-notifications
 ```
 
 The tool will use the notification destinations present in the current `--out` directory

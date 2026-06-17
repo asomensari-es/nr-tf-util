@@ -1,4 +1,4 @@
-// Command nr-tf-scanner scans one or more New Relic accounts via NerdGraph
+// Command nr-tf-util scans one or more New Relic accounts via NerdGraph
 // and generates Terraform import-block files ready for `terraform plan
 // -generate-config-out=resources.tf`.
 package main
@@ -16,11 +16,11 @@ import (
 
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 
-	"github.com/asomensari/nr-tf-scanner/internal/config"
-	"github.com/asomensari/nr-tf-scanner/internal/generator"
-	"github.com/asomensari/nr-tf-scanner/internal/ratelimit"
-	"github.com/asomensari/nr-tf-scanner/internal/resources"
-	"github.com/asomensari/nr-tf-scanner/internal/scanner"
+	"github.com/asomensari/nr-tf-util/internal/config"
+	"github.com/asomensari/nr-tf-util/internal/generator"
+	"github.com/asomensari/nr-tf-util/internal/ratelimit"
+	"github.com/asomensari/nr-tf-util/internal/resources"
+	"github.com/asomensari/nr-tf-util/internal/scanner"
 )
 
 // Version is set at build time via -ldflags "-X main.Version=v0.1.0".
@@ -85,7 +85,7 @@ func main() {
 	}
 
 	// ── Banner ─────────────────────────────────────────────────────────────────
-	printf("\nnr-tf-scanner %s\n\n", Version)
+	printf("\nnr-tf-util %s\n\n", Version)
 
 	dryTag := ""
 	if *dryRun {

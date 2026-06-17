@@ -1,4 +1,4 @@
-# nr-tf-scanner
+# nr-tf-util
 
 Scan existing New Relic accounts via the NerdGraph API and generate
 [Terraform import block](https://developer.hashicorp.com/terraform/language/import) files
@@ -42,16 +42,16 @@ No Terraform state is created or modified until you explicitly run `terraform ap
 ### Pre-built binary
 
 Download the binary for your platform from the
-[GitHub Releases](https://github.com/asomensari/nr-tf-scanner/releases) page.
+[GitHub Releases](https://github.com/asomensari/nr-tf-util/releases) page.
 
 ```sh
 # macOS (Apple Silicon)
-curl -L https://github.com/asomensari/nr-tf-scanner/releases/latest/download/nr-tf-scanner-darwin-arm64 \
-  -o nr-tf-scanner && chmod +x nr-tf-scanner
+curl -L https://github.com/asomensari/nr-tf-util/releases/latest/download/nr-tf-util-darwin-arm64 \
+  -o nr-tf-util && chmod +x nr-tf-util
 
 # Linux (x86-64)
-curl -L https://github.com/asomensari/nr-tf-scanner/releases/latest/download/nr-tf-scanner-linux-amd64 \
-  -o nr-tf-scanner && chmod +x nr-tf-scanner
+curl -L https://github.com/asomensari/nr-tf-util/releases/latest/download/nr-tf-util-linux-amd64 \
+  -o nr-tf-util && chmod +x nr-tf-util
 ```
 
 ### Build from source
@@ -59,9 +59,9 @@ curl -L https://github.com/asomensari/nr-tf-scanner/releases/latest/download/nr-
 Requires Go 1.21+.
 
 ```sh
-git clone https://github.com/asomensari/nr-tf-scanner.git
-cd nr-tf-scanner
-make build          # produces bin/nr-tf-scanner
+git clone https://github.com/asomensari/nr-tf-util.git
+cd nr-tf-util
+make build          # produces bin/nr-tf-util
 ```
 
 Cross-compile for all platforms:
@@ -78,16 +78,16 @@ make dist           # produces dist/ with win/mac/linux binaries
 export NEW_RELIC_API_KEY="NRAK-..."
 
 # Scan all accounts your key can access, write to ./output/
-./nr-tf-scanner
+./nr-tf-util
 
 # Scan specific accounts
-./nr-tf-scanner --account-id 2883194 --account-id 1234567
+./nr-tf-util --account-id 2883194 --account-id 1234567
 
 # Dry-run: show what would be generated without writing anything
-./nr-tf-scanner --dry-run
+./nr-tf-util --dry-run
 
 # EU region
-./nr-tf-scanner --region EU
+./nr-tf-util --region EU
 
 # Then, for each account directory:
 cd output/2883194-my-account/
@@ -194,7 +194,7 @@ want to scan. No write permissions are needed — the tool only performs NerdGra
 
 ```sh
 # Skip dashboards and workloads
-./nr-tf-scanner --skip dashboards --skip workloads
+./nr-tf-util --skip dashboards --skip workloads
 ```
 
 Valid values match the **Fetcher name** column in the [Supported resources](#supported-resources) table.
@@ -211,7 +211,7 @@ make lint           # golangci-lint (must be installed)
 ```
 
 Bug reports and pull requests are welcome at
-[github.com/asomensari/nr-tf-scanner/issues](https://github.com/asomensari/nr-tf-scanner/issues).
+[github.com/asomensari/nr-tf-util/issues](https://github.com/asomensari/nr-tf-util/issues).
 
 ---
 

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/asomensari/nr-tf-scanner/internal/config"
-	"github.com/asomensari/nr-tf-scanner/internal/generator"
-	"github.com/asomensari/nr-tf-scanner/internal/resources"
+	"github.com/asomensari/nr-tf-util/internal/config"
+	"github.com/asomensari/nr-tf-util/internal/generator"
+	"github.com/asomensari/nr-tf-util/internal/resources"
 )
 
 func makeResult(items []resources.Resource) *resources.ScanResult {
