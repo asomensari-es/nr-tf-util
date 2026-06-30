@@ -6,62 +6,75 @@ import (
 )
 
 // serviceLevelsFetcher fetches New Relic Service Level Indicators (SLIs).
-// The Terraform import ID is "<entityGuid>:<sliId>".
+//
+// NerdGraph exposes SLIs as entities with domain="EXT" and type="SERVICE_LEVEL".
+// The entity GUID is used as the Terraform import ID; the Terraform provider
+// also accepts the format "<parentEntityGuid>:<sliId>" but the GUID alone is
+// sufficient for `terraform import newrelic_service_level`.
 type serviceLevelsFetcher struct{}
 
 func (f *serviceLevelsFetcher) Name() string       { return "service_levels" }
 func (f *serviceLevelsFetcher) OutputFile() string { return "service_levels" }
 
 func (f *serviceLevelsFetcher) Fetch(ctx context.Context, ng NerdGrapher, accountID int) ([]Resource, error) {
-	// Service level indicators are not paginated in NerdGraph.
 	const query = `
-query($accountId: Int!) {
+query($searchQuery: String!, $cursor: String) {
   actor {
-    account(id: $accountId) {
-      serviceLevel {
-        indicators {
-          id
-          name
+    entitySearch(query: $searchQuery) {
+      results(cursor: $cursor) {
+        entities {
           guid
-          entityGuid
+          name
         }
+        nextCursor
       }
     }
   }
 }`
 
-	var resp struct {
+	type entityPage struct {
 		Actor struct {
-			Account struct {
-				ServiceLevel struct {
-					Indicators []struct {
-						ID         string `json:"id"`
-						Name       string `json:"name"`
-						GUID       string `json:"guid"`
-						EntityGUID string `json:"entityGuid"`
-					} `json:"indicators"`
-				} `json:"serviceLevel"`
-			} `json:"account"`
+			EntitySearch struct {
+				Results struct {
+					Entities []struct {
+						GUID string `json:"guid"`
+						Name string `json:"name"`
+					} `json:"entities"`
+					NextCursor string `json:"nextCursor"`
+				} `json:"results"`
+			} `json:"entitySearch"`
 		} `json:"actor"`
 	}
 
-	if err := ng.QueryWithResponseAndContext(
-		ctx, query, map[string]interface{}{"accountId": accountID}, &resp,
-	); err != nil {
-		return nil, err
-	}
+	searchQuery := fmt.Sprintf(
+		"domain = 'EXT' AND type = 'SERVICE_LEVEL' AND accountId = %d",
+		accountID,
+	)
 
+	var results []Resource
 	seen := make(map[string]bool)
-	results := make([]Resource, 0, len(resp.Actor.Account.ServiceLevel.Indicators))
 
-	for _, sli := range resp.Actor.Account.ServiceLevel.Indicators {
-		results = append(results, Resource{
-			TFType:   "newrelic_service_level",
-			TFName:   slugify(sli.Name, seen),
-			ImportID: fmt.Sprintf("%s:%s", sli.EntityGUID, sli.ID),
-			Comment:  sli.Name,
-		})
-	}
+	err := paginate(ctx, func(cursor string) (string, error) {
+		var resp entityPage
+		// entitySearch requires null (not "") for the initial cursor.
+		var cursorVal interface{}
+		if cursor != "" {
+			cursorVal = cursor
+		}
+		vars := map[string]interface{}{"searchQuery": searchQuery, "cursor": cursorVal}
+		if err := ng.QueryWithResponseAndContext(ctx, query, vars, &resp); err != nil {
+			return "", err
+		}
+		for _, e := range resp.Actor.EntitySearch.Results.Entities {
+			results = append(results, Resource{
+				TFType:   "newrelic_service_level",
+				TFName:   slugify(e.Name, seen),
+				ImportID: e.GUID,
+				Comment:  e.Name,
+			})
+		}
+		return resp.Actor.EntitySearch.Results.NextCursor, nil
+	})
 
-	return results, nil
+	return results, err
 }

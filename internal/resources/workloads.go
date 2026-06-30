@@ -1,6 +1,9 @@
 package resources
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // workloadsFetcher fetches New Relic Workloads.
 // The Terraform import ID is the numeric workload ID (not the entity GUID).
@@ -11,11 +14,12 @@ func (f *workloadsFetcher) OutputFile() string { return "workloads" }
 
 func (f *workloadsFetcher) Fetch(ctx context.Context, ng NerdGrapher, accountID int) ([]Resource, error) {
 	// Workloads are returned in a single page under the account's workloads field.
+	// NerdGraph uses the singular "workload" field on Account, not "workloads".
 	const query = `
 query($accountId: Int!) {
   actor {
     account(id: $accountId) {
-      workloads {
+      workload {
         collections {
           id
           name
@@ -29,13 +33,13 @@ query($accountId: Int!) {
 	var resp struct {
 		Actor struct {
 			Account struct {
-				Workloads struct {
+				Workload struct {
 					Collections []struct {
-						ID   string `json:"id"`
+						ID   int    `json:"id"`
 						Name string `json:"name"`
 						GUID string `json:"guid"`
 					} `json:"collections"`
-				} `json:"workloads"`
+				} `json:"workload"`
 			} `json:"account"`
 		} `json:"actor"`
 	}
@@ -47,13 +51,13 @@ query($accountId: Int!) {
 	}
 
 	seen := make(map[string]bool)
-	results := make([]Resource, 0, len(resp.Actor.Account.Workloads.Collections))
+	results := make([]Resource, 0, len(resp.Actor.Account.Workload.Collections))
 
-	for _, w := range resp.Actor.Account.Workloads.Collections {
+	for _, w := range resp.Actor.Account.Workload.Collections {
 		results = append(results, Resource{
 			TFType:   "newrelic_workload",
 			TFName:   slugify(w.Name, seen),
-			ImportID: w.ID, // numeric workload ID, not GUID
+			ImportID: fmt.Sprint(w.ID), // numeric workload ID, not GUID
 			Comment:  w.Name,
 		})
 	}

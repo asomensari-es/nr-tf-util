@@ -1,22 +1,46 @@
 # nr-tf-util
 
-Scan existing New Relic accounts via the NerdGraph API and generate
-[Terraform import block](https://developer.hashicorp.com/terraform/language/import) files
-ready for `terraform plan -generate-config-out=resources.tf`.
+A New Relic Terraform utility with two modes:
+
+- **import mode** (default) — scan accounts via NerdGraph and generate
+  [Terraform import blocks](https://developer.hashicorp.com/terraform/language/import)
+  ready for `terraform plan -generate-config-out=resources.tf`.
+- **audit mode** — scan accounts for hardcoded entity IDs and GUIDs that will
+  break after an account migration, and print an annotated report with migration
+  suggestions.
 
 ---
 
-## How it works
+## Modes
 
-1. **Scan** — connects to New Relic NerdGraph and enumerates every supported resource type
+### Import mode
+
+1. **Scan** — connects to NerdGraph and enumerates every supported resource type
    across one or more accounts (auto-discovered or explicitly listed).
-2. **Generate** — writes one `.tf` file per resource type, plus a `provider.tf` and
+2. **Generate** — writes one `.tf` file per resource type, plus `provider.tf` and
    `variables.tf`, under a per-account subdirectory of `--out`.
-3. **Import** — you run `terraform init && terraform plan -generate-config-out=resources.tf`
-   inside each generated directory to let Terraform produce the matching resource blocks from
-   the live state.
+3. **Import** — run `terraform init && terraform plan -generate-config-out=resources.tf`
+   inside each generated directory so Terraform produces the matching HCL resource
+   blocks from live state.
 
 No Terraform state is created or modified until you explicitly run `terraform apply`.
+
+### Audit mode
+
+New Relic generates a unique `entityGuid` for every monitored entity (APM services,
+infrastructure hosts, dashboards, alerts, etc.). Dashboards and alert conditions often
+reference entities by these GUIDs or by numeric IDs such as `appId` or `hostId`. These
+IDs are **account-specific** — they change when resources are migrated to a new account,
+breaking any assets that reference them.
+
+Audit mode:
+
+1. Fetches all dashboards, NRQL alert conditions, workloads, service levels, and
+   workflows for each account.
+2. Scans their NRQL queries, widget configurations, entity lists, and filter expressions
+   for hardcoded `entityGuid`, `appId`, `hostId`, `entityId`, and `monitorId` references.
+3. Resolves each found ID to an entity name via NerdGraph.
+4. Prints a grouped report with a migration suggestion per finding.
 
 ---
 
@@ -77,42 +101,60 @@ make dist           # produces dist/ with win/mac/linux binaries
 ```sh
 export NEW_RELIC_API_KEY="NRAK-..."
 
-# Scan all accounts your key can access, write to ./output/
-./nr-tf-util
+# --- Import mode (default) ---
 
-# Scan specific accounts
-./nr-tf-util --account-id 2883194 --account-id 1234567
+# Generate import blocks for all accessible accounts
+nr-tf-util
 
-# Dry-run: show what would be generated without writing anything
-./nr-tf-util --dry-run
+# Scan specific accounts, EU region, dry-run
+nr-tf-util --region EU --account-id 2883194 --account-id 1234567 --dry-run
 
-# EU region
-./nr-tf-util --region EU
+# Skip dashboards and workloads
+nr-tf-util --skip dashboards --skip workloads
 
-# Then, for each account directory:
+# Then for each generated account directory:
 cd output/2883194-my-account/
 terraform init
 terraform plan -generate-config-out=resources.tf
 terraform apply
+
+# --- Audit mode ---
+
+# Audit all accessible accounts for hardcoded entity IDs
+nr-tf-util --mode audit
+
+# Audit a single account
+nr-tf-util --mode audit --account-id 2883194
+
+# Audit only dashboards and NRQL conditions
+nr-tf-util --mode audit --skip workloads --skip service_levels --skip workflows
 ```
 
 ---
 
 ## Flags
 
-| Flag              | Default         | Description                                                                     |
-|-------------------|-----------------|---------------------------------------------------------------------------------|
-| `--api-key`       | (env)           | New Relic User API key. Falls back to `NEW_RELIC_API_KEY` environment variable. |
-| `--account-id`    | (auto-discover) | Account ID to scan. Repeat to scan multiple. Omit to auto-discover all accounts. |
-| `--region`        | `US`            | New Relic region. See [Regions](#regions) below.                               |
-| `--out`           | `./output`      | Root directory where per-account subdirectories are created.                    |
-| `--skip`          | (none)          | Fetcher name to exclude. Repeat for multiple (e.g. `--skip dashboards`).       |
-| `--rate-limit`    | `25`            | Max NerdGraph API requests per second.                                          |
-| `--max-retries`   | `3`             | Max retries for failed API calls (handled by the SDK's built-in retry logic).   |
-| `--timeout`       | `5m`            | Per-account scan timeout (Go duration string, e.g. `2m30s`).                   |
-| `--dry-run`       | `false`         | Print what would be written without writing any files.                          |
-| `--verbose`       | `false`         | Show additional detail in progress output.                                      |
-| `--quiet`         | `false`         | Suppress all non-error output.                                                  |
+### Shared flags (both modes)
+
+| Flag | Default | Description |
+|---|---|---|
+| `--mode` | `import` | Operation mode: `import` or `audit`. |
+| `--api-key` | `$NEW_RELIC_API_KEY` | New Relic User API key (`NRAK-...`). Falls back to `NEW_RELIC_API_KEY` env var. |
+| `--account-id` | auto-discover | Account ID to scan. Repeat for multiple. Omit to scan all accessible accounts. |
+| `--region` | `US` | NerdGraph region: `US`, `EU`, `FedRAMP`, or `JP`. |
+| `--skip` | — | Fetcher/asset type to skip. Repeat for multiple. |
+| `--rate-limit` | `25` | Max NerdGraph API requests per second. |
+| `--max-retries` | `3` | Max retries for failed API calls. |
+| `--timeout` | `5m` | Per-account scan timeout (Go duration string, e.g. `2m30s`). |
+| `--verbose` | `false` | Show additional detail in progress output. |
+| `--quiet` | `false` | Suppress all non-error output. |
+
+### Import mode flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--out` | `./output` | Root directory for output. One subdirectory is created per account. |
+| `--dry-run` | `false` | Print what would be written without writing any files. |
 
 ---
 
@@ -152,6 +194,77 @@ import {
 ```
 
 Only files with at least one resource are written.
+
+---
+
+## Audit mode reference
+
+### Asset types scanned
+
+| Asset type | `--skip` value | What is scanned |
+|---|---|---|
+| Dashboards | `dashboards` | NRQL queries in every widget (`rawConfiguration`) |
+| NRQL alert conditions | `nrql_conditions` | Condition NRQL query string |
+| Workloads | `workloads` | Static entity GUID list + dynamic entity filter expressions |
+| Service levels | `service_levels` | Monitored entity GUID + events WHERE clauses |
+| Workflows | `workflows` | Issue filter predicate values |
+
+### Hardcoded ID patterns detected
+
+| ID type | Example | Why it breaks |
+|---|---|---|
+| `entityGuid` | `WHERE entity.guid = 'MTIz...'` | GUIDs are account-specific; change on migration |
+| `appId` | `WHERE appId = 99887766` | Numeric APM application ID; reassigned in new account |
+| `hostId` | `WHERE hostId = 44556677` | Numeric infrastructure host ID; reassigned in new account |
+| `entityId` | `WHERE entityId = 12345` | Generic numeric entity ID; account-specific |
+| `monitorId` | `WHERE monitorId = 'abc-123'` | Synthetics monitor ID; changes after re-import |
+
+`IN (...)` lists are exploded into individual findings so each value is resolved separately.
+
+### Migration suggestions
+
+The audit report includes a per-finding suggestion:
+
+| ID type | Resolved | Suggestion |
+|---|---|---|
+| `appId` | yes | `Replace with: appName = '<name>'` |
+| `hostId` | yes | `Replace with: hostname = '<name>'` |
+| `entityGuid` | yes | `GUID is account-specific; after migration find '<name>' by name to get the new GUID` |
+| `monitorId` | yes | `Monitor ID changes on migration; after re-import reference '<name>' by name` |
+| any | no | Entity could not be resolved — may have been deleted or is in another account |
+
+### Sample audit output
+
+```
+══════════════════════════════════════════════════════════════
+Account: Production (2883194)   findings: 5   assets affected: 3
+──────────────────────────────────────────────────────────────
+
+  DASHBOARD  "APM Overview"  (id: MTIzNDU2N3xWS...)
+  ├─ page "Overview" · widget: Error Rate
+  │    appId 99887766 → Checkout Service (APPLICATION)
+  │    suggestion: Replace with: appName = 'Checkout Service'
+  │
+  └─ page "Overview" · widget: Throughput
+       entityGuid MTIzNDU2N3x... → Checkout Service (APPLICATION)
+       suggestion: GUID is account-specific; after migration find 'Checkout Service' by name to get the new GUID
+
+  NRQL_CONDITION  "High Error Rate — Checkout"  (id: 2883194:444555)
+  └─ condition query
+       appId 99887766 → Checkout Service (APPLICATION)
+       suggestion: Replace with: appName = 'Checkout Service'
+
+  WORKLOAD  "Payments Team"  (id: 9988776)
+  └─ static entity list
+       entityGuid MTIzOTky... → payments-db (HOST)
+       suggestion: GUID is account-specific; after migration find 'payments-db' by name to get the new GUID
+
+══════════════════════════════════════════════════════════════
+Overall summary
+  Accounts  : 1
+  Findings  : 5 total  (5 resolved, 0 unresolved)
+  Assets    : 3 affected
+```
 
 ---
 
@@ -215,13 +328,15 @@ Bug reports and pull requests are welcome at
 
 ---
 
-## Future: generate mode
+## Planned modes
 
-A planned "generate mode" (`--mode generate`) will scan live APM applications, infrastructure
-hosts, Synthetics monitors, and Browser apps, then produce ready-to-apply Terraform that
-**creates** baseline alert policies and dashboards for them — rather than importing existing ones.
+| Mode | Status | Description |
+|---|---|---|
+| `import` | available | Generate Terraform import blocks from existing resources |
+| `audit` | available | Detect hardcoded entity IDs that break on migration |
+| `generate` | planned | Generate baseline alert policies and dashboards for live entities |
 
-See [docs/generate-mode.md](docs/generate-mode.md) for the detailed design.
+See [docs/generate-mode.md](docs/generate-mode.md) for the generate mode design.
 
 ---
 

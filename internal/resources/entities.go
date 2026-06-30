@@ -71,7 +71,13 @@ query($searchQuery: String!, $cursor: String) {
 
 	err := paginate(ctx, func(cursor string) (string, error) {
 		var resp entityPage
-		vars := map[string]interface{}{"searchQuery": searchQuery, "cursor": cursor}
+		// entitySearch requires null (not "") for the initial cursor; passing an
+		// empty string causes an "Invalid cursor value" API error.
+		var cursorVal interface{}
+		if cursor != "" {
+			cursorVal = cursor
+		}
+		vars := map[string]interface{}{"searchQuery": searchQuery, "cursor": cursorVal}
 		if err := ng.QueryWithResponseAndContext(ctx, query, vars, &resp); err != nil {
 			return "", err
 		}
@@ -141,7 +147,12 @@ query($searchQuery: String!, $cursor: String) {
 
 	err := paginate(ctx, func(cursor string) (string, error) {
 		var resp entityPage
-		vars := map[string]interface{}{"searchQuery": searchQuery, "cursor": cursor}
+		// entitySearch requires null (not "") for the initial cursor.
+		var cursorVal interface{}
+		if cursor != "" {
+			cursorVal = cursor
+		}
+		vars := map[string]interface{}{"searchQuery": searchQuery, "cursor": cursorVal}
 		if err := ng.QueryWithResponseAndContext(ctx, query, vars, &resp); err != nil {
 			return "", err
 		}
