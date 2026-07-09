@@ -9,9 +9,9 @@ func TestDisabledConditionsFetcher_FlagsDisabled(t *testing.T) {
 	mock := newMock(`{
 		"actor":{"account":{"alerts":{"nrqlConditionsSearch":{
 			"nrqlConditions":[
-				{"id":"1","name":"Active Alert","enabled":true},
-				{"id":"2","name":"Dormant Alert","enabled":false},
-				{"id":"3","name":"Another Active","enabled":true}
+				{"id":"1","name":"Active Alert","enabled":true,"nrql":{"query":"SELECT count(*) FROM Transaction"}},
+				{"id":"2","name":"Dormant Alert","enabled":false,"nrql":{"query":"SELECT rate(count(*), 1 minute) FROM Errors"}},
+				{"id":"3","name":"Another Active","enabled":true,"nrql":{"query":"SELECT average(duration) FROM Transaction"}}
 			],
 			"nextCursor":""
 		}}}}}`)
@@ -42,6 +42,10 @@ func TestDisabledConditionsFetcher_FlagsDisabled(t *testing.T) {
 	}
 	if f.Suggestion == "" {
 		t.Error("Suggestion should not be empty")
+	}
+	wantQuery := "SELECT rate(count(*), 1 minute) FROM Errors"
+	if f.NRQLQuery != wantQuery {
+		t.Errorf("NRQLQuery = %q, want %q", f.NRQLQuery, wantQuery)
 	}
 }
 

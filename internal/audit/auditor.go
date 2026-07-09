@@ -19,11 +19,12 @@ type AuditFetcher interface {
 	Fetch(ctx context.Context, ng resources.NerdGrapher, accountID int) ([]Finding, error)
 }
 
-// Finding is a single hardcoded ID reference found within a New Relic asset.
+// Finding is a single hardcoded ID reference or configuration issue found within a New Relic asset.
 type Finding struct {
 	AssetType  string // "dashboard", "nrql_condition", "workload", "service_level", "workflow"
 	AssetName  string // human-readable asset name
 	AssetID    string // GUID or numeric ID of the containing asset
+	NRQLQuery  string // NRQL query where the issue was found; empty for non-query assets
 	Location   string // e.g. "widget: Error Rate", "condition query", "static entity list"
 	IDType     string // "entityGuid", "appId", "hostId", "entityId", "monitorId"
 	IDValue    string // the raw hardcoded value found in the asset

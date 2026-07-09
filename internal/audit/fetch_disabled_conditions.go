@@ -23,6 +23,7 @@ query($accountId: Int!, $cursor: String) {
             id
             name
             enabled
+            nrql { query }
           }
           nextCursor
         }
@@ -40,6 +41,9 @@ query($accountId: Int!, $cursor: String) {
 							ID      string `json:"id"`
 							Name    string `json:"name"`
 							Enabled bool   `json:"enabled"`
+							NRQL    struct {
+								Query string `json:"query"`
+							} `json:"nrql"`
 						} `json:"nrqlConditions"`
 						NextCursor string `json:"nextCursor"`
 					} `json:"nrqlConditionsSearch"`
@@ -62,6 +66,7 @@ query($accountId: Int!, $cursor: String) {
 					AssetType:  "nrql_condition",
 					AssetName:  c.Name,
 					AssetID:    fmt.Sprintf("%d:%s", accountID, c.ID),
+					NRQLQuery:  c.NRQL.Query,
 					Location:   "condition configuration",
 					Suggestion: "Condition is disabled — enable it or remove it to reduce policy noise",
 				})

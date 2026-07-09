@@ -9,6 +9,7 @@ import (
 var csvHeaders = []string{
 	"account_id", "account_name",
 	"asset_type", "asset_id", "asset_name",
+	"nrql_query",
 	"location", "id_type", "id_value",
 	"resolved", "entity_name", "entity_type",
 	"suggestion",
@@ -31,6 +32,7 @@ func WriteCSV(w io.Writer, results []*AuditResult) error {
 			row := []string{
 				accountID, r.Account.Name,
 				f.AssetType, f.AssetID, f.AssetName,
+				f.NRQLQuery,
 				f.Location, f.IDType, f.IDValue,
 				resolved, f.EntityName, f.EntityType,
 				f.Suggestion,

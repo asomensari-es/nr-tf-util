@@ -35,6 +35,10 @@ func TestConditionsAuditFetcher_HardcodedID(t *testing.T) {
 	if f.IDValue != "55555" {
 		t.Errorf("IDValue = %q, want 55555", f.IDValue)
 	}
+	wantQuery := "SELECT count(*) FROM Transaction WHERE appId = 55555"
+	if f.NRQLQuery != wantQuery {
+		t.Errorf("NRQLQuery = %q, want %q", f.NRQLQuery, wantQuery)
+	}
 }
 
 func TestConditionsAuditFetcher_NoHardcodedIDs(t *testing.T) {
