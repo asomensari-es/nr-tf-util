@@ -104,15 +104,17 @@ query($searchQuery: String!, $cursor: String) {
 	}
 
 	// Stage 2: fetch script text for each scripted monitor and scan for ID patterns.
+	// SyntheticsScriptApiMonitor and SyntheticsScriptBrowserMonitor are accessible
+	// via actor.account.synthetics, not via actor.entity. Use the dedicated script
+	// endpoint which returns SyntheticsMonitorScriptQueryResponse.
 	const scriptQuery = `
-query($guid: EntityGuid!) {
+query($accountId: Int!, $monitorGuid: EntityGuid!) {
   actor {
-    entity(guid: $guid) {
-      ... on SyntheticsScriptApiMonitor {
-        script { text }
-      }
-      ... on SyntheticsScriptBrowserMonitor {
-        script { text }
+    account(id: $accountId) {
+      synthetics {
+        script(monitorGuid: $monitorGuid) {
+          text
+        }
       }
     }
   }
@@ -120,11 +122,13 @@ query($guid: EntityGuid!) {
 
 	type scriptResp struct {
 		Actor struct {
-			Entity struct {
-				Script *struct {
-					Text string `json:"text"`
-				} `json:"script"`
-			} `json:"entity"`
+			Account struct {
+				Synthetics struct {
+					Script *struct {
+						Text string `json:"text"`
+					} `json:"script"`
+				} `json:"synthetics"`
+			} `json:"account"`
 		} `json:"actor"`
 	}
 
@@ -148,15 +152,16 @@ query($guid: EntityGuid!) {
 		}
 
 		var sresp scriptResp
-		if err := ng.QueryWithResponseAndContext(ctx, scriptQuery, map[string]interface{}{"guid": mon.guid}, &sresp); err != nil {
+		vars := map[string]interface{}{"accountId": accountID, "monitorGuid": mon.guid}
+		if err := ng.QueryWithResponseAndContext(ctx, scriptQuery, vars, &sresp); err != nil {
 			// Skip individual script fetch errors; don't abort the full scan.
 			continue
 		}
-		if sresp.Actor.Entity.Script == nil || sresp.Actor.Entity.Script.Text == "" {
+		if sresp.Actor.Account.Synthetics.Script == nil || sresp.Actor.Account.Synthetics.Script.Text == "" {
 			continue
 		}
 
-		for _, m := range ScanText(sresp.Actor.Entity.Script.Text, "monitor script") {
+		for _, m := range ScanText(sresp.Actor.Account.Synthetics.Script.Text, "monitor script") {
 			findings = append(findings, Finding{
 				AssetType: "synthetics_monitor",
 				AssetName: mon.name,

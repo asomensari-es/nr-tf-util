@@ -42,8 +42,10 @@ func syntheticsScriptResp(scriptText string) string {
 	}
 	b := mustJSON(map[string]interface{}{
 		"actor": map[string]interface{}{
-			"entity": map[string]interface{}{
-				"script": scriptField,
+			"account": map[string]interface{}{
+				"synthetics": map[string]interface{}{
+					"script": scriptField,
+				},
 			},
 		},
 	})
