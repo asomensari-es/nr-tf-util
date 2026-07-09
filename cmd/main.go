@@ -102,7 +102,7 @@ FILTERING
   Audit mode asset types:
     dashboards               nrql_conditions
     workloads                service_levels
-    workflows
+    workflows                synthetics_monitors
 
 AUDIT MODE FLAGS
   --csv <file>          Write findings to a CSV file (e.g. --csv findings.csv)
@@ -110,7 +110,8 @@ AUDIT MODE FLAGS
 CLEANUP MODE FLAGS
   --csv <file>          Input CSV file produced by audit mode (required)
   --asset-type <type>   Asset type to delete (repeat for multiple; required)
-                        Supported values: nrql_condition  alert_policy
+                        Full deletions:    nrql_condition  alert_policy  synthetics_monitor
+                        Entity removal:    workload_entity workflow_entity
   --dry-run             Print what would be deleted without deleting anything
 
 IMPORT MODE FLAGS
@@ -505,7 +506,7 @@ func runCleanup(ctx context.Context, ng resources.NerdGrapher, csvPath string, a
 		os.Exit(1)
 	}
 	if len(assetTypes) == 0 {
-		fmt.Fprintln(os.Stderr, "error: --asset-type is required for cleanup mode (supported: nrql_condition, alert_policy)")
+		fmt.Fprintln(os.Stderr, "error: --asset-type is required for cleanup mode (supported: nrql_condition, alert_policy, workload_entity, workflow_entity)")
 		os.Exit(1)
 	}
 	supported := make([]string, 0, len(cleanup.SupportedAssetTypes))

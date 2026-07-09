@@ -160,6 +160,7 @@ func AllFetchers() []AuditFetcher {
 		&workloadsAuditFetcher{},
 		&serviceLevelsAuditFetcher{},
 		&workflowsAuditFetcher{},
+		&syntheticsAuditFetcher{},
 		&uncoveredPoliciesAuditFetcher{},
 	}
 }

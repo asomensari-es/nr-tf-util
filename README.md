@@ -98,12 +98,15 @@ Total: 2 asset(s) across 1 account(s)
 Type "delete 2 assets" to confirm (Ctrl-C to cancel):
 ```
 
-**Supported asset types for deletion:**
+**Supported asset types:**
 
-| `--asset-type` value | What is deleted | NerdGraph mutation |
-|---|---|---|
-| `nrql_condition` | NRQL alert conditions | `alertsNrqlConditionDelete` |
-| `alert_policy` | Alert policies and all their conditions | `alertsPolicyDelete` |
+| `--asset-type` value | Operation | What changes | NerdGraph mutation |
+|---|---|---|---|
+| `nrql_condition` | Full delete | Removes the NRQL condition entirely | `alertsNrqlConditionDelete` |
+| `alert_policy` | Full delete | Removes the policy and all its conditions | `alertsPolicyDelete` |
+| `workload_entity` | Entity removal | Removes one entity GUID from a workload's static entity list | `workloadUpdate` |
+| `workflow_entity` | Entity removal | Removes one entity GUID from a workflow's issue filter predicates | `aiWorkflowsUpdateWorkflow` |
+| `synthetics_monitor` | Full delete | Permanently removes a synthetic monitor | `syntheticsDeleteMonitor` |
 
 > **Warning:** Deleting an `alert_policy` removes the policy and all conditions
 > attached to it. Use `--dry-run` to review the scope before confirming.
@@ -178,6 +181,9 @@ nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
 # Skip legacy-condition and uncovered-policy checks
 nr-tf-util --mode audit --skip legacy_conditions --skip uncovered_alert_policies
 
+# Skip synthetic monitor scanning (useful if account has many monitors)
+nr-tf-util --mode audit --skip synthetics_monitors
+
 # ID-reference checks only (skip all config health checks)
 nr-tf-util --mode audit \
   --skip disabled_conditions \
@@ -197,6 +203,18 @@ nr-tf-util --mode cleanup --csv findings.csv \
 # Delete both empty policies and disabled conditions
 nr-tf-util --mode cleanup --csv findings.csv \
   --asset-type alert_policy --asset-type nrql_condition
+
+# Remove a hardcoded entity GUID from workload static entity lists
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type workload_entity --dry-run
+
+# Remove a hardcoded entity GUID from workflow issue filter predicates
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type workflow_entity
+
+# Delete disabled synthetic monitors
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type synthetics_monitor
 
 # ── Import mode (default) ────────────────────────────────────────────────────
 
@@ -246,7 +264,7 @@ terraform apply
 | Flag | Default | Description |
 |---|---|---|
 | `--csv` | — | **Required.** Input CSV file produced by audit mode. |
-| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`. |
+| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`, `workload_entity`, `workflow_entity`, `synthetics_monitor`. |
 | `--dry-run` | `false` | Print the deletion plan without deleting anything. |
 
 ### Import mode flags
@@ -273,12 +291,14 @@ terraform apply
 | Workloads | `workloads` | Static entity GUID list + dynamic entity filter expressions |
 | Service levels | `service_levels` | Monitored entity GUID + events WHERE clauses |
 | Workflows | `workflows` | Issue filter predicate values |
+| Synthetic monitors | `synthetics_monitors` | Script body of SCRIPT_API and SCRIPT_BROWSER monitors |
 
 #### Alert configuration health checks
 
 | Check | `--skip` value | What is flagged | Rationale |
 |---|---|---|---|
 | Disabled NRQL conditions | `disabled_conditions` | Conditions with `enabled=false` | A disabled condition never fires. It should be re-enabled if monitoring is still needed, or removed to keep the policy readable. |
+| Disabled synthetic monitors | `synthetics_monitors` | Monitors with `status=DISABLED` (any monitor type) | A disabled monitor produces no results and incurs no checks-per-month cost, but it clutters the monitors list and may give a false sense of coverage. |
 | Legacy metric conditions | `legacy_conditions` | APM/Browser/Mobile metric conditions (non-NRQL) | These predate NRQL alerting and are no longer the recommended format. NRQL conditions offer finer control, support streaming alerts, and will receive future New Relic improvements; legacy conditions will not. |
 | Policies with no conditions | `uncovered_alert_policies` | Alert policies that have zero conditions | An empty policy can never generate an alert. It is dead configuration that clutters the policy list and may give a false sense of coverage. |
 | Policies with no notification | `uncovered_alert_policies` | Policies with at least one enabled condition but no aiWorkflow routing their alerts | When a condition fires, New Relic creates a violation and opens an issue — but if no workflow routes that issue to a destination, nobody is notified. This is one of the most common causes of silent alerting failures. |
@@ -432,10 +452,23 @@ makes it safe to use in scripts that check `$?`.
 
 ### Supported asset types
 
-| `--asset-type` | `asset_type` in CSV | NerdGraph mutation | Notes |
+#### Full deletions
+
+| `--asset-type` | Matches CSV rows where | NerdGraph mutation | Notes |
 |---|---|---|---|
-| `nrql_condition` | `nrql_condition` | `alertsNrqlConditionDelete(accountId, id)` | Deletes the single condition. The parent policy is not affected. |
-| `alert_policy` | `alert_policy` | `alertsPolicyDelete(accountId, id)` | Deletes the policy. All conditions attached to the policy are also deleted by New Relic. |
+| `nrql_condition` | `asset_type=nrql_condition`, `id_type` empty | `alertsNrqlConditionDelete` | Deletes the condition. The parent policy is not affected. |
+| `alert_policy` | `asset_type=alert_policy`, `id_type` empty | `alertsPolicyDelete` | Deletes the policy and all conditions attached to it. |
+| `synthetics_monitor` | `asset_type=synthetics_monitor`, `id_type` empty | `syntheticsDeleteMonitor` | Permanently deletes the monitor. Applies to all monitor types (SIMPLE, BROWSER, SCRIPT_API, etc.). |
+
+#### Entity removal (read-modify-write)
+
+Entity-removal types select rows where `id_type=entityGuid` and perform a
+fetch-then-update instead of a straight delete.
+
+| `--asset-type` | Matches CSV rows where | NerdGraph operations | Notes |
+|---|---|---|---|
+| `workload_entity` | `asset_type=workload`, `id_type=entityGuid`, `location=static entity list` | `workload { collection }` → `workloadUpdate` | Removes the GUID from the workload's static entity list. Dynamic filter expressions are not touched. |
+| `workflow_entity` | `asset_type=workflow`, `id_type=entityGuid` | `aiWorkflows { workflows }` → `aiWorkflowsUpdateWorkflow` | Removes the GUID from every predicate that contains it. Empty predicates are dropped. Returns an error if removing the GUID would leave the workflow with no predicates at all — that case must be handled manually. |
 
 ---
 
