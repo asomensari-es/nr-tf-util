@@ -598,3 +598,61 @@ func TestRemoveWorkflowEntity_APIErrorOnUpdate(t *testing.T) {
 		t.Errorf("expected permission denied in error, got: %v", err)
 	}
 }
+
+// ── Synthetics monitor deletion tests ────────────────────────────────────────
+
+func TestDeleteSyntheticsMonitor_Success(t *testing.T) {
+	mock := newMock(`{"syntheticsDeleteMonitor":{"deletedGuid":"MON-GUID-1"}}`)
+	err := deleteSyntheticsMonitor(context.Background(), mock, "MON-GUID-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mock.callCount() != 1 {
+		t.Errorf("expected 1 API call, got %d", mock.callCount())
+	}
+	vars := mock.callVars(0)
+	if vars["guid"] != "MON-GUID-1" {
+		t.Errorf("guid = %v, want MON-GUID-1", vars["guid"])
+	}
+}
+
+func TestParseCSV_SyntheticsMonitor(t *testing.T) {
+	csv := makeCSV(
+		configRow("1", "Prod", "synthetics_monitor", "MON-GUID-1", "Ping Check", "Monitor is disabled"),
+		configRow("1", "Prod", "nrql_condition", "1:99", "Dormant Alert", ""),
+	)
+	targets, err := ParseCSV(strings.NewReader(csv), []string{"synthetics_monitor"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(targets) != 1 {
+		t.Fatalf("got %d targets, want 1", len(targets))
+	}
+	if targets[0].AssetType != "synthetics_monitor" {
+		t.Errorf("AssetType = %q, want synthetics_monitor", targets[0].AssetType)
+	}
+	if targets[0].AssetID != "MON-GUID-1" {
+		t.Errorf("AssetID = %q, want MON-GUID-1", targets[0].AssetID)
+	}
+}
+
+func TestRun_CorrectConfirmation_SyntheticsMonitor(t *testing.T) {
+	targets := []Target{
+		{AccountID: 1, AccountName: "Prod", AssetType: "synthetics_monitor", AssetID: "MON-GUID-42", AssetName: "Ping Check"},
+	}
+	mock := newMock(`{"syntheticsDeleteMonitor":{"deletedGuid":"MON-GUID-42"}}`)
+	var out bytes.Buffer
+	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mock.callCount() != 1 {
+		t.Errorf("expected 1 API call, got %d", mock.callCount())
+	}
+	vars := mock.callVars(0)
+	if vars["guid"] != "MON-GUID-42" {
+		t.Errorf("guid = %v, want MON-GUID-42", vars["guid"])
+	}
+	if !strings.Contains(out.String(), "OK") {
+		t.Errorf("expected OK in output, got: %q", out.String())
+	}
+}

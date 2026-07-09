@@ -30,6 +30,10 @@ func deleteAsset(ctx context.Context, ng resources.NerdGrapher, t Target) error 
 	case "workflow_entity":
 		return removeWorkflowEntity(ctx, ng, t.AccountID, t.AssetID, t.IDValue)
 
+	case "synthetics_monitor":
+		// asset_id is the monitor entity GUID
+		return deleteSyntheticsMonitor(ctx, ng, t.AssetID)
+
 	default:
 		return fmt.Errorf("unsupported asset type: %q", t.AssetType)
 	}
@@ -51,6 +55,21 @@ mutation($accountId: Int!, $id: ID!) {
 	}
 	vars := map[string]interface{}{"accountId": accountID, "id": conditionID}
 	return ng.QueryWithResponseAndContext(ctx, mutation, vars, &resp)
+}
+
+func deleteSyntheticsMonitor(ctx context.Context, ng resources.NerdGrapher, guid string) error {
+	const mutation = `
+mutation($guid: EntityGuid!) {
+  syntheticsDeleteMonitor(guid: $guid) {
+    deletedGuid
+  }
+}`
+	var resp struct {
+		SyntheticsDeleteMonitor struct {
+			DeletedGUID string `json:"deletedGuid"`
+		} `json:"syntheticsDeleteMonitor"`
+	}
+	return ng.QueryWithResponseAndContext(ctx, mutation, map[string]interface{}{"guid": guid}, &resp)
 }
 
 func deleteAlertPolicy(ctx context.Context, ng resources.NerdGrapher, accountID int, policyID string) error {

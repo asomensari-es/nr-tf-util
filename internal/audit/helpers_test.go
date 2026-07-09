@@ -7,6 +7,15 @@ import (
 	"sync"
 )
 
+// mustJSON marshals v to JSON, panicking on error. For use in test helpers only.
+func mustJSON(v interface{}) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 // mockNG is a thread-safe NerdGrapher that returns pre-canned JSON responses in
 // FIFO order. Safe for concurrent callers (e.g. legacyConditionsAuditFetcher).
 type mockNG struct {

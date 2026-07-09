@@ -30,25 +30,28 @@ type Target struct {
 
 // SupportedAssetTypes are the virtual --asset-type values this package handles.
 var SupportedAssetTypes = map[string]bool{
-	"nrql_condition":  true,
-	"alert_policy":    true,
-	"workload_entity": true,
-	"workflow_entity": true,
+	"nrql_condition":     true,
+	"alert_policy":       true,
+	"workload_entity":    true,
+	"workflow_entity":    true,
+	"synthetics_monitor": true,
 }
 
 // configFindingTypes map a virtual asset type to the asset_type column value it
 // matches. These require id_type == "" (config findings).
 var configFindingTypes = map[string]string{
-	"nrql_condition": "nrql_condition",
-	"alert_policy":   "alert_policy",
+	"nrql_condition":     "nrql_condition",
+	"alert_policy":       "alert_policy",
+	"synthetics_monitor": "synthetics_monitor",
 }
 
 // ParseCSV reads an audit CSV, filters rows to those matching assetTypes,
 // deduplicates, and returns the list in file order.
 //
-// Config-finding types (nrql_condition, alert_policy) select rows with an
-// empty id_type column. Entity-removal types (workload_entity, workflow_entity)
-// select rows with id_type=entityGuid from their respective parent asset types.
+// Config-finding types (nrql_condition, alert_policy, synthetics_monitor) select
+// rows with an empty id_type column. Entity-removal types (workload_entity,
+// workflow_entity) select rows with id_type=entityGuid from their respective
+// parent asset types.
 // If assetTypes is empty all supported types are included.
 func ParseCSV(r io.Reader, assetTypes []string) ([]Target, error) {
 	activeTypes := assetTypes
@@ -125,7 +128,7 @@ func matchRow(row []string, col map[string]int, activeTypes []string) (Target, b
 
 	for _, vt := range activeTypes {
 		switch vt {
-		case "nrql_condition", "alert_policy":
+		case "nrql_condition", "alert_policy", "synthetics_monitor":
 			if idType == "" && csvAssetType == configFindingTypes[vt] {
 				return Target{
 					AccountID:   accountID,

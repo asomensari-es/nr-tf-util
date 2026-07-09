@@ -102,7 +102,7 @@ FILTERING
   Audit mode asset types:
     dashboards               nrql_conditions
     workloads                service_levels
-    workflows
+    workflows                synthetics_monitors
 
 AUDIT MODE FLAGS
   --csv <file>          Write findings to a CSV file (e.g. --csv findings.csv)
@@ -110,7 +110,7 @@ AUDIT MODE FLAGS
 CLEANUP MODE FLAGS
   --csv <file>          Input CSV file produced by audit mode (required)
   --asset-type <type>   Asset type to delete (repeat for multiple; required)
-                        Full deletions:    nrql_condition  alert_policy
+                        Full deletions:    nrql_condition  alert_policy  synthetics_monitor
                         Entity removal:    workload_entity workflow_entity
   --dry-run             Print what would be deleted without deleting anything
 

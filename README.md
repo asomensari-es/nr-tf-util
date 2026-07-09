@@ -106,6 +106,7 @@ Type "delete 2 assets" to confirm (Ctrl-C to cancel):
 | `alert_policy` | Full delete | Removes the policy and all its conditions | `alertsPolicyDelete` |
 | `workload_entity` | Entity removal | Removes one entity GUID from a workload's static entity list | `workloadUpdate` |
 | `workflow_entity` | Entity removal | Removes one entity GUID from a workflow's issue filter predicates | `aiWorkflowsUpdateWorkflow` |
+| `synthetics_monitor` | Full delete | Permanently removes a synthetic monitor | `syntheticsDeleteMonitor` |
 
 > **Warning:** Deleting an `alert_policy` removes the policy and all conditions
 > attached to it. Use `--dry-run` to review the scope before confirming.
@@ -208,6 +209,10 @@ nr-tf-util --mode cleanup --csv findings.csv \
 nr-tf-util --mode cleanup --csv findings.csv \
   --asset-type workflow_entity
 
+# Delete disabled synthetic monitors
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type synthetics_monitor
+
 # ── Import mode (default) ────────────────────────────────────────────────────
 
 # Generate import blocks for all accessible accounts
@@ -283,12 +288,14 @@ terraform apply
 | Workloads | `workloads` | Static entity GUID list + dynamic entity filter expressions |
 | Service levels | `service_levels` | Monitored entity GUID + events WHERE clauses |
 | Workflows | `workflows` | Issue filter predicate values |
+| Synthetic monitors | `synthetics_monitors` | Script body of SCRIPT_API and SCRIPT_BROWSER monitors |
 
 #### Alert configuration health checks
 
 | Check | `--skip` value | What is flagged | Rationale |
 |---|---|---|---|
 | Disabled NRQL conditions | `disabled_conditions` | Conditions with `enabled=false` | A disabled condition never fires. It should be re-enabled if monitoring is still needed, or removed to keep the policy readable. |
+| Disabled synthetic monitors | `synthetics_monitors` | Monitors with `status=DISABLED` (any monitor type) | A disabled monitor produces no results and incurs no checks-per-month cost, but it clutters the monitors list and may give a false sense of coverage. |
 | Legacy metric conditions | `legacy_conditions` | APM/Browser/Mobile metric conditions (non-NRQL) | These predate NRQL alerting and are no longer the recommended format. NRQL conditions offer finer control, support streaming alerts, and will receive future New Relic improvements; legacy conditions will not. |
 | Policies with no conditions | `uncovered_alert_policies` | Alert policies that have zero conditions | An empty policy can never generate an alert. It is dead configuration that clutters the policy list and may give a false sense of coverage. |
 | Policies with no notification | `uncovered_alert_policies` | Policies with at least one enabled condition but no aiWorkflow routing their alerts | When a condition fires, New Relic creates a violation and opens an issue — but if no workflow routes that issue to a destination, nobody is notified. This is one of the most common causes of silent alerting failures. |
@@ -448,6 +455,7 @@ makes it safe to use in scripts that check `$?`.
 |---|---|---|---|
 | `nrql_condition` | `asset_type=nrql_condition`, `id_type` empty | `alertsNrqlConditionDelete` | Deletes the condition. The parent policy is not affected. |
 | `alert_policy` | `asset_type=alert_policy`, `id_type` empty | `alertsPolicyDelete` | Deletes the policy and all conditions attached to it. |
+| `synthetics_monitor` | `asset_type=synthetics_monitor`, `id_type` empty | `syntheticsDeleteMonitor` | Permanently deletes the monitor. Applies to all monitor types (SIMPLE, BROWSER, SCRIPT_API, etc.). |
 
 #### Entity removal (read-modify-write)
 
