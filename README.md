@@ -181,6 +181,9 @@ nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
 # Skip legacy-condition and uncovered-policy checks
 nr-tf-util --mode audit --skip legacy_conditions --skip uncovered_alert_policies
 
+# Skip synthetic monitor scanning (useful if account has many monitors)
+nr-tf-util --mode audit --skip synthetics_monitors
+
 # ID-reference checks only (skip all config health checks)
 nr-tf-util --mode audit \
   --skip disabled_conditions \
@@ -261,7 +264,7 @@ terraform apply
 | Flag | Default | Description |
 |---|---|---|
 | `--csv` | — | **Required.** Input CSV file produced by audit mode. |
-| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`, `workload_entity`, `workflow_entity`. |
+| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`, `workload_entity`, `workflow_entity`, `synthetics_monitor`. |
 | `--dry-run` | `false` | Print the deletion plan without deleting anything. |
 
 ### Import mode flags
