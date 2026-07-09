@@ -98,12 +98,14 @@ Total: 2 asset(s) across 1 account(s)
 Type "delete 2 assets" to confirm (Ctrl-C to cancel):
 ```
 
-**Supported asset types for deletion:**
+**Supported asset types:**
 
-| `--asset-type` value | What is deleted | NerdGraph mutation |
-|---|---|---|
-| `nrql_condition` | NRQL alert conditions | `alertsNrqlConditionDelete` |
-| `alert_policy` | Alert policies and all their conditions | `alertsPolicyDelete` |
+| `--asset-type` value | Operation | What changes | NerdGraph mutation |
+|---|---|---|---|
+| `nrql_condition` | Full delete | Removes the NRQL condition entirely | `alertsNrqlConditionDelete` |
+| `alert_policy` | Full delete | Removes the policy and all its conditions | `alertsPolicyDelete` |
+| `workload_entity` | Entity removal | Removes one entity GUID from a workload's static entity list | `workloadUpdate` |
+| `workflow_entity` | Entity removal | Removes one entity GUID from a workflow's issue filter predicates | `aiWorkflowsUpdateWorkflow` |
 
 > **Warning:** Deleting an `alert_policy` removes the policy and all conditions
 > attached to it. Use `--dry-run` to review the scope before confirming.
@@ -198,6 +200,14 @@ nr-tf-util --mode cleanup --csv findings.csv \
 nr-tf-util --mode cleanup --csv findings.csv \
   --asset-type alert_policy --asset-type nrql_condition
 
+# Remove a hardcoded entity GUID from workload static entity lists
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type workload_entity --dry-run
+
+# Remove a hardcoded entity GUID from workflow issue filter predicates
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type workflow_entity
+
 # ── Import mode (default) ────────────────────────────────────────────────────
 
 # Generate import blocks for all accessible accounts
@@ -246,7 +256,7 @@ terraform apply
 | Flag | Default | Description |
 |---|---|---|
 | `--csv` | — | **Required.** Input CSV file produced by audit mode. |
-| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`. |
+| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`, `workload_entity`, `workflow_entity`. |
 | `--dry-run` | `false` | Print the deletion plan without deleting anything. |
 
 ### Import mode flags
@@ -432,10 +442,22 @@ makes it safe to use in scripts that check `$?`.
 
 ### Supported asset types
 
-| `--asset-type` | `asset_type` in CSV | NerdGraph mutation | Notes |
+#### Full deletions
+
+| `--asset-type` | Matches CSV rows where | NerdGraph mutation | Notes |
 |---|---|---|---|
-| `nrql_condition` | `nrql_condition` | `alertsNrqlConditionDelete(accountId, id)` | Deletes the single condition. The parent policy is not affected. |
-| `alert_policy` | `alert_policy` | `alertsPolicyDelete(accountId, id)` | Deletes the policy. All conditions attached to the policy are also deleted by New Relic. |
+| `nrql_condition` | `asset_type=nrql_condition`, `id_type` empty | `alertsNrqlConditionDelete` | Deletes the condition. The parent policy is not affected. |
+| `alert_policy` | `asset_type=alert_policy`, `id_type` empty | `alertsPolicyDelete` | Deletes the policy and all conditions attached to it. |
+
+#### Entity removal (read-modify-write)
+
+Entity-removal types select rows where `id_type=entityGuid` and perform a
+fetch-then-update instead of a straight delete.
+
+| `--asset-type` | Matches CSV rows where | NerdGraph operations | Notes |
+|---|---|---|---|
+| `workload_entity` | `asset_type=workload`, `id_type=entityGuid`, `location=static entity list` | `workload { collection }` → `workloadUpdate` | Removes the GUID from the workload's static entity list. Dynamic filter expressions are not touched. |
+| `workflow_entity` | `asset_type=workflow`, `id_type=entityGuid` | `aiWorkflows { workflows }` → `aiWorkflowsUpdateWorkflow` | Removes the GUID from every predicate that contains it. Empty predicates are dropped. Returns an error if removing the GUID would leave the workflow with no predicates at all — that case must be handled manually. |
 
 ---
 

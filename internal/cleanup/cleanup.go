@@ -1,4 +1,4 @@
-// Package cleanup parses an audit CSV and deletes the identified assets via NerdGraph.
+// Package cleanup parses an audit CSV and deletes or updates assets via NerdGraph.
 package cleanup
 
 import (
@@ -13,29 +13,50 @@ import (
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
-// Target is a single asset to be deleted, derived from one audit CSV row.
+// Target is a single operation derived from one or more audit CSV rows.
+//
+// For full-deletion types (nrql_condition, alert_policy), IDValue is empty.
+// For entity-removal types (workload_entity, workflow_entity), IDValue holds
+// the entity GUID to remove from the parent asset.
 type Target struct {
 	AccountID   int
 	AccountName string
-	AssetType   string
-	AssetID     string
+	AssetType   string // virtual type: nrql_condition | alert_policy | workload_entity | workflow_entity
+	AssetID     string // parent asset ID
 	AssetName   string
+	IDValue     string // entity GUID to remove; empty for full-deletion types
 	Suggestion  string
 }
 
-// SupportedAssetTypes are the asset_type values this package can delete.
+// SupportedAssetTypes are the virtual --asset-type values this package handles.
 var SupportedAssetTypes = map[string]bool{
-	"nrql_condition": true,
-	"alert_policy":   true,
+	"nrql_condition":  true,
+	"alert_policy":    true,
+	"workload_entity": true,
+	"workflow_entity": true,
 }
 
-// ParseCSV reads an audit CSV, keeps only config-finding rows (empty id_type)
-// that match assetTypes, deduplicates by (account_id, asset_id), and returns
-// the list in file order. If assetTypes is empty all supported types are included.
+// configFindingTypes map a virtual asset type to the asset_type column value it
+// matches. These require id_type == "" (config findings).
+var configFindingTypes = map[string]string{
+	"nrql_condition": "nrql_condition",
+	"alert_policy":   "alert_policy",
+}
+
+// ParseCSV reads an audit CSV, filters rows to those matching assetTypes,
+// deduplicates, and returns the list in file order.
+//
+// Config-finding types (nrql_condition, alert_policy) select rows with an
+// empty id_type column. Entity-removal types (workload_entity, workflow_entity)
+// select rows with id_type=entityGuid from their respective parent asset types.
+// If assetTypes is empty all supported types are included.
 func ParseCSV(r io.Reader, assetTypes []string) ([]Target, error) {
-	typeFilter := make(map[string]bool, len(assetTypes))
-	for _, t := range assetTypes {
-		typeFilter[t] = true
+	activeTypes := assetTypes
+	if len(activeTypes) == 0 {
+		activeTypes = make([]string, 0, len(SupportedAssetTypes))
+		for t := range SupportedAssetTypes {
+			activeTypes = append(activeTypes, t)
+		}
 	}
 
 	cr := csv.NewReader(r)
@@ -51,7 +72,8 @@ func ParseCSV(r io.Reader, assetTypes []string) ([]Target, error) {
 	}
 
 	for _, required := range []string{
-		"account_id", "account_name", "asset_type", "asset_id", "asset_name", "id_type", "suggestion",
+		"account_id", "account_name", "asset_type", "asset_id", "asset_name",
+		"id_type", "id_value", "location", "suggestion",
 	} {
 		if _, ok := col[required]; !ok {
 			return nil, fmt.Errorf("CSV missing required column %q", required)
@@ -70,48 +92,84 @@ func ParseCSV(r io.Reader, assetTypes []string) ([]Target, error) {
 			return nil, fmt.Errorf("read CSV row: %w", err)
 		}
 
-		// Only act on config findings — rows with a non-empty id_type are
-		// hardcoded-ID references, not structural issues we can delete away.
-		if row[col["id_type"]] != "" {
-			continue
-		}
-
-		assetType := row[col["asset_type"]]
-		if !SupportedAssetTypes[assetType] {
-			continue
-		}
-		if len(typeFilter) > 0 && !typeFilter[assetType] {
+		t, matched := matchRow(row, col, activeTypes)
+		if !matched {
 			continue
 		}
 
 		accountIDStr := row[col["account_id"]]
-		accountID, err := strconv.Atoi(accountIDStr)
-		if err != nil {
-			continue
-		}
-
-		assetID := row[col["asset_id"]]
-		key := accountIDStr + "|" + assetID
+		key := accountIDStr + "|" + t.AssetID + "|" + t.IDValue
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-
-		targets = append(targets, Target{
-			AccountID:   accountID,
-			AccountName: row[col["account_name"]],
-			AssetType:   assetType,
-			AssetID:     assetID,
-			AssetName:   row[col["asset_name"]],
-			Suggestion:  row[col["suggestion"]],
-		})
+		targets = append(targets, t)
 	}
 
 	return targets, nil
 }
 
-// Run prints the deletion plan, confirms with the user (unless dryRun), and
-// executes each deletion sequentially. Progress is written to out; the
+// matchRow checks whether row matches any of the requested virtual asset types
+// and returns the resulting Target. Returns (Target{}, false) if no match.
+func matchRow(row []string, col map[string]int, activeTypes []string) (Target, bool) {
+	accountIDStr := row[col["account_id"]]
+	accountID, err := strconv.Atoi(accountIDStr)
+	if err != nil {
+		return Target{}, false
+	}
+
+	csvAssetType := row[col["asset_type"]]
+	idType := row[col["id_type"]]
+	idValue := row[col["id_value"]]
+	location := row[col["location"]]
+
+	for _, vt := range activeTypes {
+		switch vt {
+		case "nrql_condition", "alert_policy":
+			if idType == "" && csvAssetType == configFindingTypes[vt] {
+				return Target{
+					AccountID:   accountID,
+					AccountName: row[col["account_name"]],
+					AssetType:   vt,
+					AssetID:     row[col["asset_id"]],
+					AssetName:   row[col["asset_name"]],
+					Suggestion:  row[col["suggestion"]],
+				}, true
+			}
+
+		case "workload_entity":
+			if csvAssetType == "workload" && idType == "entityGuid" && location == "static entity list" {
+				return Target{
+					AccountID:   accountID,
+					AccountName: row[col["account_name"]],
+					AssetType:   "workload_entity",
+					AssetID:     row[col["asset_id"]],
+					AssetName:   row[col["asset_name"]],
+					IDValue:     idValue,
+					Suggestion:  row[col["suggestion"]],
+				}, true
+			}
+
+		case "workflow_entity":
+			if csvAssetType == "workflow" && idType == "entityGuid" {
+				return Target{
+					AccountID:   accountID,
+					AccountName: row[col["account_name"]],
+					AssetType:   "workflow_entity",
+					AssetID:     row[col["asset_id"]],
+					AssetName:   row[col["asset_name"]],
+					IDValue:     idValue,
+					Suggestion:  row[col["suggestion"]],
+				}, true
+			}
+		}
+	}
+
+	return Target{}, false
+}
+
+// Run prints the operation plan, confirms with the user (unless dryRun), and
+// executes each operation sequentially. Progress is written to out; the
 // confirmation token is read from in.
 func Run(ctx context.Context, ng resources.NerdGrapher, targets []Target, dryRun bool, out io.Writer, in io.Reader) error {
 	if len(targets) == 0 {
@@ -137,20 +195,26 @@ func Run(ctx context.Context, ng resources.NerdGrapher, targets []Target, dryRun
 		groups[idx].targets = append(groups[idx].targets, t)
 	}
 
-	fmt.Fprintf(out, "The following assets will be permanently deleted:\n\n")
+	fmt.Fprintf(out, "The following operations will be executed:\n\n")
 	for _, g := range groups {
-		fmt.Fprintf(out, "  Account %d %q (%d asset(s)):\n", g.id, g.name, len(g.targets))
+		fmt.Fprintf(out, "  Account %d %q (%d operation(s)):\n", g.id, g.name, len(g.targets))
 		for _, t := range g.targets {
-			fmt.Fprintf(out, "    [%-16s] %-40q  id: %s\n", t.AssetType, t.AssetName, t.AssetID)
+			if t.IDValue != "" {
+				fmt.Fprintf(out, "    [%-16s] %-36q  id: %-20s  remove: %s\n",
+					t.AssetType, t.AssetName, t.AssetID, t.IDValue)
+			} else {
+				fmt.Fprintf(out, "    [%-16s] %-36q  id: %s\n",
+					t.AssetType, t.AssetName, t.AssetID)
+			}
 		}
 		fmt.Fprintln(out)
 	}
 
 	token := fmt.Sprintf("delete %d assets", len(targets))
-	fmt.Fprintf(out, "Total: %d asset(s) across %d account(s)\n\n", len(targets), len(groups))
+	fmt.Fprintf(out, "Total: %d operation(s) across %d account(s)\n\n", len(targets), len(groups))
 
 	if dryRun {
-		fmt.Fprint(out, "[DRY-RUN — no assets will be deleted]\n")
+		fmt.Fprint(out, "[DRY-RUN — no changes will be made]\n")
 		return nil
 	}
 
@@ -163,20 +227,28 @@ func Run(ctx context.Context, ng resources.NerdGrapher, targets []Target, dryRun
 	}
 
 	fmt.Fprintln(out)
-	var deleted, failed int
+	var succeeded, failed int
 	for _, t := range targets {
 		if err := deleteAsset(ctx, ng, t); err != nil {
-			fmt.Fprintf(out, "  FAIL  [%s] %q: %v\n", t.AssetType, t.AssetName, err)
+			if t.IDValue != "" {
+				fmt.Fprintf(out, "  FAIL  [%s] %q (remove %s): %v\n", t.AssetType, t.AssetName, t.IDValue, err)
+			} else {
+				fmt.Fprintf(out, "  FAIL  [%s] %q: %v\n", t.AssetType, t.AssetName, err)
+			}
 			failed++
 		} else {
-			fmt.Fprintf(out, "  OK    [%s] %q\n", t.AssetType, t.AssetName)
-			deleted++
+			if t.IDValue != "" {
+				fmt.Fprintf(out, "  OK    [%s] %q (removed %s)\n", t.AssetType, t.AssetName, t.IDValue)
+			} else {
+				fmt.Fprintf(out, "  OK    [%s] %q\n", t.AssetType, t.AssetName)
+			}
+			succeeded++
 		}
 	}
 
-	fmt.Fprintf(out, "\nDeleted: %d   Failed: %d\n", deleted, failed)
+	fmt.Fprintf(out, "\nSucceeded: %d   Failed: %d\n", succeeded, failed)
 	if failed > 0 {
-		return fmt.Errorf("%d deletion(s) failed", failed)
+		return fmt.Errorf("%d operation(s) failed", failed)
 	}
 	return nil
 }
