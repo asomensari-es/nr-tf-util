@@ -65,6 +65,7 @@ query($accountId: Int!, $cursor: String) {
 					AssetType: "nrql_condition",
 					AssetName: c.Name,
 					AssetID:   fmt.Sprintf("%d:%s", accountID, c.ID),
+					NRQLQuery: c.NRQL.Query,
 					Location:  m.Location,
 					IDType:    m.IDType,
 					IDValue:   m.IDValue,

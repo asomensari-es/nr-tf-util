@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
@@ -118,11 +119,13 @@ query($guid: EntityGuid!) {
 				if page.Name != "" {
 					location = fmt.Sprintf("page %q · widget: %s", page.Name, widget.Title)
 				}
+				nrqlQuery := extractWidgetNRQL(widget.RawConfiguration)
 				for _, m := range ScanText(string(widget.RawConfiguration), location) {
 					findings = append(findings, Finding{
 						AssetType: "dashboard",
 						AssetName: dash.name,
 						AssetID:   dash.guid,
+						NRQLQuery: nrqlQuery,
 						Location:  m.Location,
 						IDType:    m.IDType,
 						IDValue:   m.IDValue,
@@ -133,4 +136,24 @@ query($guid: EntityGuid!) {
 	}
 
 	return findings, nil
+}
+
+// extractWidgetNRQL parses a widget's rawConfiguration JSON and returns all
+// nrqlQueries[].query values joined with " | ". Returns "" if none are found.
+func extractWidgetNRQL(raw json.RawMessage) string {
+	var cfg struct {
+		NRQLQueries []struct {
+			Query string `json:"query"`
+		} `json:"nrqlQueries"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil || len(cfg.NRQLQueries) == 0 {
+		return ""
+	}
+	queries := make([]string, 0, len(cfg.NRQLQueries))
+	for _, q := range cfg.NRQLQueries {
+		if q.Query != "" {
+			queries = append(queries, q.Query)
+		}
+	}
+	return strings.Join(queries, " | ")
 }

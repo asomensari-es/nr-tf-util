@@ -18,6 +18,7 @@ import (
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 
 	"github.com/asomensari-es/nr-tf-util/internal/audit"
+	"github.com/asomensari-es/nr-tf-util/internal/cleanup"
 	"github.com/asomensari-es/nr-tf-util/internal/config"
 	"github.com/asomensari-es/nr-tf-util/internal/generator"
 	"github.com/asomensari-es/nr-tf-util/internal/ratelimit"
@@ -55,8 +56,10 @@ func main() {
 	)
 	var accountIDs multiString
 	var skipList multiString
+	var assetTypes multiString
 	flag.Var(&accountIDs, "account-id", "Account ID to scan (repeat for multiple; default: auto-discover)")
 	flag.Var(&skipList, "skip", "Fetcher/asset type to skip (repeat for multiple)")
+	flag.Var(&assetTypes, "asset-type", "Asset type to clean up (repeat for multiple; cleanup mode only)")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `nr-tf-util %s — New Relic Terraform utility
@@ -65,11 +68,14 @@ USAGE
   nr-tf-util [options]
 
 MODES
+  --mode audit    Scan accounts for hardcoded entity IDs and GUIDs that will
+                  break during an account migration, and flag alert configuration
+                  health issues (disabled conditions, empty policies, etc.).
+                  Optionally export findings to CSV with --csv.
+  --mode cleanup  Read an audit CSV (--csv) and permanently delete the matched
+                  assets. Requires --asset-type. Supports --dry-run.
   --mode import   (default) Scan accounts and generate Terraform import blocks
                   ready for: terraform plan -generate-config-out=resources.tf
-  --mode audit    Scan accounts for hardcoded entity IDs and GUIDs that will
-                  break during an account migration, and print a report with
-                  migration suggestions.
 
 AUTHENTICATION
   --api-key <key>       New Relic User API key (NRAK-...)
@@ -78,6 +84,7 @@ AUTHENTICATION
 ACCOUNT SELECTION
   --account-id <id>     Account ID to scan (repeat for multiple accounts)
                         Omit to auto-discover all accessible accounts
+                        (not used in cleanup mode — accounts come from CSV)
 
 REGION
   --region <name>       US (default) | EU | FedRAMP | JP
@@ -97,13 +104,19 @@ FILTERING
     workloads                service_levels
     workflows
 
+AUDIT MODE FLAGS
+  --csv <file>          Write findings to a CSV file (e.g. --csv findings.csv)
+
+CLEANUP MODE FLAGS
+  --csv <file>          Input CSV file produced by audit mode (required)
+  --asset-type <type>   Asset type to delete (repeat for multiple; required)
+                        Supported values: nrql_condition  alert_policy
+  --dry-run             Print what would be deleted without deleting anything
+
 IMPORT MODE FLAGS
   --out <dir>           Root output directory (default: ./output)
                         One subdirectory per account: <out>/<accountId>-<slug>/
   --dry-run             Show what would be written without writing any files
-
-AUDIT MODE FLAGS
-  (no additional flags — uses the same filtering, rate-limit, and timeout options)
 
 BEHAVIOUR
   --verbose             Show additional detail in progress output
@@ -111,6 +124,31 @@ BEHAVIOUR
   --rate-limit <n>      Max API requests per second (default: 25)
   --max-retries <n>     Max retries on API failure (default: 3)
   --timeout <duration>  Per-account timeout, e.g. 2m30s (default: 5m)
+
+EXAMPLES — audit mode
+  export NEW_RELIC_API_KEY=NRAK-...
+
+  # Audit all accessible accounts
+  nr-tf-util --mode audit
+
+  # Audit a single account and export findings to CSV
+  nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
+
+  # Skip legacy-condition and uncovered-policy checks
+  nr-tf-util --mode audit --skip legacy_conditions --skip uncovered_alert_policies
+
+EXAMPLES — cleanup mode
+  # Dry-run: see what would be deleted from the CSV
+  nr-tf-util --mode cleanup --csv findings.csv \
+    --asset-type nrql_condition --dry-run
+
+  # Delete disabled NRQL conditions
+  nr-tf-util --mode cleanup --csv findings.csv \
+    --asset-type nrql_condition
+
+  # Delete both empty policies and disabled conditions
+  nr-tf-util --mode cleanup --csv findings.csv \
+    --asset-type alert_policy --asset-type nrql_condition
 
 EXAMPLES — import mode
   # Generate import blocks for all accessible accounts
@@ -122,21 +160,6 @@ EXAMPLES — import mode
 
   # Skip dashboards and workloads
   nr-tf-util --api-key NRAK-... --skip dashboards --skip workloads
-
-EXAMPLES — audit mode
-  # Audit all accessible accounts for hardcoded IDs
-  nr-tf-util --mode audit --api-key NRAK-...
-
-  # Audit a specific account
-  nr-tf-util --mode audit --api-key NRAK-... --account-id 2883194
-
-  # Audit only dashboards and NRQL conditions
-  nr-tf-util --mode audit --api-key NRAK-... \
-    --skip workloads --skip service_levels --skip workflows
-
-  # Use an environment variable for the key
-  export NEW_RELIC_API_KEY=NRAK-...
-  nr-tf-util --mode audit --account-id 2883194
 
 NEXT STEPS (after import mode)
   cd output/<account-dir>/
@@ -157,9 +180,9 @@ NEXT STEPS (after import mode)
 
 	// ── Validate mode ──────────────────────────────────────────────────────────
 	switch *mode {
-	case "import", "audit":
+	case "import", "audit", "cleanup":
 	default:
-		fmt.Fprintf(os.Stderr, "error: unknown --mode %q (valid: import, audit)\n\n", *mode)
+		fmt.Fprintf(os.Stderr, "error: unknown --mode %q (valid: audit, cleanup, import)\n\n", *mode)
 		flag.Usage()
 		os.Exit(1)
 	}
@@ -198,10 +221,19 @@ NEXT STEPS (after import mode)
 	printf("\nnr-tf-util %s   [mode: %s]\n\n", Version, *mode)
 	printf("  Region   ..... %s\n", reg.Name)
 	printf("  Endpoint ..... %s\n", reg.NerdGraphURL)
-	if *mode == "import" {
+	switch *mode {
+	case "import":
 		printf("  Output   ..... %s\n", *outDir)
 		if *dryRun {
 			printf("  [DRY-RUN — no files will be written]\n")
+		}
+	case "cleanup":
+		printf("  CSV input .... %s\n", *csvOut)
+		if *dryRun {
+			printf("  [DRY-RUN — no assets will be deleted]\n")
+		}
+		if len(assetTypes) > 0 {
+			printf("  Asset types .. %s\n", strings.Join(assetTypes, ", "))
 		}
 	}
 	printf("  Rate limit ... %d req/s\n", *rateLimit)
@@ -228,9 +260,16 @@ NEXT STEPS (after import mode)
 
 	ng := &nrClient.NerdGraph
 
-	// ── Resolve accounts ───────────────────────────────────────────────────────
+	// ── Resolve accounts (not needed for cleanup — accounts come from the CSV) ──
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+
+	limiter := ratelimit.New(*rateLimit)
+
+	if *mode == "cleanup" {
+		runCleanup(ctx, ng, *csvOut, assetTypes, *dryRun)
+		return
+	}
 
 	var accounts []resources.Account
 
@@ -276,7 +315,6 @@ NEXT STEPS (after import mode)
 	for _, s := range skipList {
 		skipSet[s] = true
 	}
-	limiter := ratelimit.New(*rateLimit)
 
 	// ── Mode branch ────────────────────────────────────────────────────────────
 	switch *mode {
@@ -457,6 +495,48 @@ func runAudit(
 
 	elapsed := time.Since(start).Round(time.Millisecond)
 	printf("Duration: %s\n\n", elapsed)
+}
+
+// ── Cleanup mode ─────────────────────────────────────────────────────────────
+
+func runCleanup(ctx context.Context, ng resources.NerdGrapher, csvPath string, assetTypes []string, dryRun bool) {
+	if csvPath == "" {
+		fmt.Fprintln(os.Stderr, "error: --csv <file> is required for cleanup mode")
+		os.Exit(1)
+	}
+	if len(assetTypes) == 0 {
+		fmt.Fprintln(os.Stderr, "error: --asset-type is required for cleanup mode (supported: nrql_condition, alert_policy)")
+		os.Exit(1)
+	}
+	supported := make([]string, 0, len(cleanup.SupportedAssetTypes))
+	for k := range cleanup.SupportedAssetTypes {
+		supported = append(supported, k)
+	}
+	sort.Strings(supported)
+	for _, at := range assetTypes {
+		if !cleanup.SupportedAssetTypes[at] {
+			fmt.Fprintf(os.Stderr, "error: unknown --asset-type %q (supported: %s)\n", at, strings.Join(supported, ", "))
+			os.Exit(1)
+		}
+	}
+
+	f, err := os.Open(csvPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: cannot open CSV file %q: %v\n", csvPath, err)
+		os.Exit(1)
+	}
+	defer f.Close()
+
+	targets, err := cleanup.ParseCSV(f, assetTypes)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: parsing CSV: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := cleanup.Run(ctx, ng, targets, dryRun, os.Stdout, os.Stdin); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

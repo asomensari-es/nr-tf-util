@@ -1,32 +1,19 @@
 # nr-tf-util
 
-A New Relic Terraform utility with two modes:
+A New Relic Terraform utility with three modes:
 
+- **audit mode** — scan accounts for hardcoded entity IDs that will break after a
+  migration, and flag alert configuration problems (disabled conditions, empty
+  policies, silent notifications, legacy metric conditions). Exports findings to CSV.
+- **cleanup mode** — read an audit CSV and permanently delete the matched assets,
+  with dry-run preview and typed confirmation before any changes are made.
 - **import mode** (default) — scan accounts via NerdGraph and generate
   [Terraform import blocks](https://developer.hashicorp.com/terraform/language/import)
   ready for `terraform plan -generate-config-out=resources.tf`.
-- **audit mode** — scan accounts for two categories of problems: hardcoded entity
-  IDs and GUIDs that will break after an account migration, and alert configuration
-  issues (disabled conditions, empty policies, policies with no notification, legacy
-  metric conditions) that indicate silent or ineffective monitoring.
 
 ---
 
-## Modes
-
-### Import mode
-
-1. **Scan** — connects to NerdGraph and enumerates every supported resource type
-   across one or more accounts (auto-discovered or explicitly listed).
-2. **Generate** — writes one `.tf` file per resource type, plus `provider.tf` and
-   `variables.tf`, under a per-account subdirectory of `--out`.
-3. **Import** — run `terraform init && terraform plan -generate-config-out=resources.tf`
-   inside each generated directory so Terraform produces the matching HCL resource
-   blocks from live state.
-
-No Terraform state is created or modified until you explicitly run `terraform apply`.
-
-### Audit mode
+## Audit mode
 
 Audit mode produces two categories of findings.
 
@@ -34,7 +21,8 @@ Audit mode produces two categories of findings.
 monitored entity (APM services, infrastructure hosts, dashboards, alerts, etc.).
 Dashboards and alert conditions often reference entities by these GUIDs or by numeric
 IDs such as `appId` or `hostId`. These IDs are **account-specific** — they change when
-resources are migrated to a new account, silently breaking any asset that references them.
+resources are migrated to a new account, silently breaking any asset that references
+them.
 
 **Alert configuration health** — Beyond migration risk, audit mode also flags structural
 problems in your alert setup that cause monitoring to be ineffective regardless of
@@ -59,20 +47,83 @@ Audit mode:
 
 ---
 
-## Supported resources
+## Cleanup mode
 
-| Fetcher name               | Terraform resource type                        |
-|----------------------------|------------------------------------------------|
-| `alert_policies`           | `newrelic_alert_policy`                        |
-| `nrql_conditions`          | `newrelic_nrql_alert_condition`                |
-| `muting_rules`             | `newrelic_alert_muting_rule`                   |
-| `notification_destinations`| `newrelic_notification_destination`            |
-| `notification_channels`    | `newrelic_notification_channel`                |
-| `workflows`                | `newrelic_workflow`                            |
-| `synthetics_monitors`      | `newrelic_synthetics_monitor` (and variants)   |
-| `dashboards`               | `newrelic_one_dashboard`                       |
-| `service_levels`           | `newrelic_service_level`                       |
-| `workloads`                | `newrelic_workload`                            |
+Cleanup mode consumes an audit CSV and permanently deletes the matched assets via
+NerdGraph.
+
+**Workflow:**
+
+```sh
+# 1. Audit and export findings to CSV
+nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
+
+# 2. Review the CSV — filter or edit rows as needed
+
+# 3. Dry-run: see exactly what would be deleted
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type nrql_condition --dry-run
+
+# 4. Execute with typed confirmation
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type nrql_condition
+```
+
+**How cleanup selects rows from the CSV:**
+
+- Only rows with an empty `id_type` column are eligible. These are *config findings*
+  (disabled conditions, empty policies, etc.). Hardcoded-ID reference rows — which
+  flag assets that need to be *fixed*, not deleted — are always skipped.
+- The `--asset-type` flag further filters by the `asset_type` column value. You must
+  specify at least one type to prevent accidental mass deletion.
+- Multiple rows for the same asset (e.g. a policy flagged for both empty conditions
+  and missing notification) are deduplicated — each asset is deleted only once.
+
+**Confirmation prompt:**
+
+Before any deletion, the tool prints the full list of assets to be removed and
+prompts you to type the exact token `"delete N assets"` — where N is the count —
+before proceeding. This prevents accidental execution and makes the scope of the
+operation explicit.
+
+```
+The following assets will be permanently deleted:
+
+  Account 2883194 "Prod" (2 asset(s)):
+    [nrql_condition] "Dormant Alert"    id: 2883194:99
+    [nrql_condition] "Off Condition"    id: 2883194:102
+
+Total: 2 asset(s) across 1 account(s)
+
+Type "delete 2 assets" to confirm (Ctrl-C to cancel):
+```
+
+**Supported asset types for deletion:**
+
+| `--asset-type` value | What is deleted | NerdGraph mutation |
+|---|---|---|
+| `nrql_condition` | NRQL alert conditions | `alertsNrqlConditionDelete` |
+| `alert_policy` | Alert policies and all their conditions | `alertsPolicyDelete` |
+
+> **Warning:** Deleting an `alert_policy` removes the policy and all conditions
+> attached to it. Use `--dry-run` to review the scope before confirming.
+
+---
+
+## Import mode
+
+Import mode generates Terraform import blocks for all supported New Relic resource
+types, ready to use with `terraform plan -generate-config-out=resources.tf`.
+
+1. **Scan** — connects to NerdGraph and enumerates every supported resource type
+   across one or more accounts (auto-discovered or explicitly listed).
+2. **Generate** — writes one `.tf` file per resource type, plus `provider.tf` and
+   `variables.tf`, under a per-account subdirectory of `--out`.
+3. **Import** — run `terraform init && terraform plan -generate-config-out=resources.tf`
+   inside each generated directory so Terraform produces the matching HCL resource
+   blocks from live state.
+
+No Terraform state is created or modified until you explicitly run `terraform apply`.
 
 ---
 
@@ -116,24 +167,7 @@ make dist           # produces dist/ with win/mac/linux binaries
 ```sh
 export NEW_RELIC_API_KEY="NRAK-..."
 
-# --- Import mode (default) ---
-
-# Generate import blocks for all accessible accounts
-nr-tf-util
-
-# Scan specific accounts, EU region, dry-run
-nr-tf-util --region EU --account-id 2883194 --account-id 1234567 --dry-run
-
-# Skip dashboards and workloads
-nr-tf-util --skip dashboards --skip workloads
-
-# Then for each generated account directory:
-cd output/2883194-my-account/
-terraform init
-terraform plan -generate-config-out=resources.tf
-terraform apply
-
-# --- Audit mode ---
+# ── Audit mode ──────────────────────────────────────────────────────────────
 
 # Full audit: hardcoded ID refs + alert config health
 nr-tf-util --mode audit
@@ -149,78 +183,80 @@ nr-tf-util --mode audit \
   --skip disabled_conditions \
   --skip legacy_conditions \
   --skip uncovered_alert_policies
+
+# ── Cleanup mode ────────────────────────────────────────────────────────────
+
+# Dry-run: preview what would be deleted from the audit CSV
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type nrql_condition --dry-run
+
+# Delete disabled NRQL conditions (requires typed confirmation)
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type nrql_condition
+
+# Delete both empty policies and disabled conditions
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type alert_policy --asset-type nrql_condition
+
+# ── Import mode (default) ────────────────────────────────────────────────────
+
+# Generate import blocks for all accessible accounts
+nr-tf-util
+
+# Scan specific accounts, EU region, dry-run
+nr-tf-util --region EU --account-id 2883194 --account-id 1234567 --dry-run
+
+# Skip dashboards and workloads
+nr-tf-util --skip dashboards --skip workloads
+
+# Then for each generated account directory:
+cd output/2883194-my-account/
+terraform init
+terraform plan -generate-config-out=resources.tf
+terraform apply
 ```
 
 ---
 
 ## Flags
 
-### Shared flags (both modes)
+### Shared flags (all modes)
 
 | Flag | Default | Description |
 |---|---|---|
-| `--mode` | `import` | Operation mode: `import` or `audit`. |
+| `--mode` | `import` | Operation mode: `audit`, `cleanup`, or `import`. |
 | `--api-key` | `$NEW_RELIC_API_KEY` | New Relic User API key (`NRAK-...`). Falls back to `NEW_RELIC_API_KEY` env var. |
-| `--account-id` | auto-discover | Account ID to scan. Repeat for multiple. Omit to scan all accessible accounts. |
 | `--region` | `US` | NerdGraph region: `US`, `EU`, `FedRAMP`, or `JP`. |
-| `--skip` | — | Fetcher/asset type to skip. Repeat for multiple. |
 | `--rate-limit` | `25` | Max NerdGraph API requests per second. |
 | `--max-retries` | `3` | Max retries for failed API calls. |
 | `--timeout` | `5m` | Per-account scan timeout (Go duration string, e.g. `2m30s`). |
 | `--verbose` | `false` | Show additional detail in progress output. |
 | `--quiet` | `false` | Suppress all non-error output. |
 
-### Import mode flags
-
-| Flag | Default | Description |
-|---|---|---|
-| `--out` | `./output` | Root directory for output. One subdirectory is created per account. |
-| `--dry-run` | `false` | Print what would be written without writing any files. |
-
 ### Audit mode flags
 
 | Flag | Default | Description |
 |---|---|---|
+| `--account-id` | auto-discover | Account ID to scan. Repeat for multiple. |
+| `--skip` | — | Fetcher/asset type to skip. Repeat for multiple. |
 | `--csv` | — | Write findings to a CSV file (e.g. `--csv findings.csv`). |
 
----
+### Cleanup mode flags
 
-## Regions
+| Flag | Default | Description |
+|---|---|---|
+| `--csv` | — | **Required.** Input CSV file produced by audit mode. |
+| `--asset-type` | — | **Required.** Asset type to delete. Repeat for multiple. Supported: `nrql_condition`, `alert_policy`. |
+| `--dry-run` | `false` | Print the deletion plan without deleting anything. |
 
-| Value     | NerdGraph endpoint                        | Notes                                                  |
-|-----------|-------------------------------------------|--------------------------------------------------------|
-| `US`      | `https://api.newrelic.com/graphql`        | Default                                                |
-| `EU`      | `https://api.eu.newrelic.com/graphql`     |                                                        |
-| `FedRAMP` | `https://gov-api.newrelic.com/graphql`    | Generates `nerdgraph_api_url` override in provider.tf  |
-| `JP`      | `https://api.jp.newrelic.com/graphql`     | Japanese datacenter                                    |
+### Import mode flags
 
----
-
-## Output structure
-
-```
-output/
-└── 2883194-my-account/
-    ├── provider.tf              # newrelic provider block + terraform required_providers
-    ├── variables.tf             # account_id and api_key input variables
-    ├── alert_policies.tf        # import blocks for alert policies
-    ├── nrql_conditions.tf
-    ├── workflows.tf
-    ├── dashboards.tf
-    └── ...
-```
-
-Each resource file contains one import block per resource:
-
-```hcl
-import {
-  # My Alert Policy
-  to = newrelic_alert_policy.my_alert_policy
-  id = "12345"
-}
-```
-
-Only files with at least one resource are written.
+| Flag | Default | Description |
+|---|---|---|
+| `--account-id` | auto-discover | Account ID to scan. Repeat for multiple. |
+| `--skip` | — | Fetcher/asset type to skip. Repeat for multiple. |
+| `--out` | `./output` | Root directory for output. One subdirectory is created per account. |
+| `--dry-run` | `false` | Print what would be written without writing any files. |
 
 ---
 
@@ -279,15 +315,20 @@ The audit report includes a per-finding suggestion:
 ### CSV export
 
 Pass `--csv <file>` to write all findings to a CSV file alongside the text report.
-The CSV has 12 columns:
+The CSV has 13 columns:
 
 ```
 account_id, account_name, asset_type, asset_id, asset_name,
-location, id_type, id_value, resolved, entity_name, entity_type, suggestion
+nrql_query, location, id_type, id_value,
+resolved, entity_name, entity_type, suggestion
 ```
 
+The `nrql_query` column contains the NRQL query string where the issue was found
+(populated for `nrql_condition` and dashboard widget findings; empty otherwise).
+
 Configuration health findings (disabled conditions, empty policies, etc.) appear as
-rows with blank `id_type`, `id_value`, `entity_name`, and `entity_type` columns.
+rows with blank `id_type`, `id_value`, `entity_name`, and `entity_type` columns. These
+are the rows that cleanup mode acts on.
 
 ### Sample audit output
 
@@ -331,7 +372,117 @@ Overall summary
 
 ---
 
-## Next steps after generation
+## Cleanup mode reference
+
+### How rows are selected
+
+Cleanup mode reads the audit CSV and applies the following filters before building
+the deletion list:
+
+1. **Config findings only** — rows where `id_type` is empty. Hardcoded-ID reference
+   rows (where `id_type` is e.g. `appId` or `entityGuid`) flag assets that need to
+   be *fixed*, not deleted, so they are always excluded.
+2. **Asset type filter** — only rows whose `asset_type` matches one of the
+   `--asset-type` values you specify.
+3. **Deduplication** — a policy flagged for both "no conditions" and "no notification"
+   produces two CSV rows but is deleted only once.
+
+### Dry-run mode
+
+`--dry-run` prints the full deletion plan — account, asset type, asset name, and ID —
+then exits without making any API calls or prompting for confirmation. Use it to
+audit the scope before committing.
+
+```sh
+nr-tf-util --mode cleanup --csv findings.csv \
+  --asset-type nrql_condition --dry-run
+```
+
+```
+The following assets will be permanently deleted:
+
+  Account 2883194 "Prod" (3 asset(s)):
+    [nrql_condition]  "Dormant Alert"     id: 2883194:99
+    [nrql_condition]  "CPU P99 — Legacy"  id: 2883194:102
+    [nrql_condition]  "Off Condition"     id: 2883194:107
+
+Total: 3 asset(s) across 1 account(s)
+
+[DRY-RUN — no assets will be deleted]
+```
+
+### Live deletion flow
+
+Without `--dry-run`, cleanup mode prints the same plan and then prompts you to type
+the exact confirmation token before proceeding. Typing anything else — or pressing
+Ctrl-C — aborts with no changes made.
+
+Deletions are executed one at a time. Each result is reported as it completes:
+
+```
+  OK    [nrql_condition] "Dormant Alert"
+  OK    [nrql_condition] "CPU P99 — Legacy"
+  FAIL  [nrql_condition] "Off Condition": alertsNrqlConditionDelete: permission denied
+
+Deleted: 2   Failed: 1
+```
+
+A non-zero failure count causes the command to exit with a non-zero status, which
+makes it safe to use in scripts that check `$?`.
+
+### Supported asset types
+
+| `--asset-type` | `asset_type` in CSV | NerdGraph mutation | Notes |
+|---|---|---|---|
+| `nrql_condition` | `nrql_condition` | `alertsNrqlConditionDelete(accountId, id)` | Deletes the single condition. The parent policy is not affected. |
+| `alert_policy` | `alert_policy` | `alertsPolicyDelete(accountId, id)` | Deletes the policy. All conditions attached to the policy are also deleted by New Relic. |
+
+---
+
+## Import mode reference
+
+### Supported resources
+
+| Fetcher name               | Terraform resource type                        |
+|----------------------------|------------------------------------------------|
+| `alert_policies`           | `newrelic_alert_policy`                        |
+| `nrql_conditions`          | `newrelic_nrql_alert_condition`                |
+| `muting_rules`             | `newrelic_alert_muting_rule`                   |
+| `notification_destinations`| `newrelic_notification_destination`            |
+| `notification_channels`    | `newrelic_notification_channel`                |
+| `workflows`                | `newrelic_workflow`                            |
+| `synthetics_monitors`      | `newrelic_synthetics_monitor` (and variants)   |
+| `dashboards`               | `newrelic_one_dashboard`                       |
+| `service_levels`           | `newrelic_service_level`                       |
+| `workloads`                | `newrelic_workload`                            |
+
+### Output structure
+
+```
+output/
+└── 2883194-my-account/
+    ├── provider.tf              # newrelic provider block + terraform required_providers
+    ├── variables.tf             # account_id and api_key input variables
+    ├── alert_policies.tf        # import blocks for alert policies
+    ├── nrql_conditions.tf
+    ├── workflows.tf
+    ├── dashboards.tf
+    └── ...
+```
+
+Each resource file contains one import block per resource:
+
+```hcl
+import {
+  # My Alert Policy
+  to = newrelic_alert_policy.my_alert_policy
+  id = "12345"
+}
+```
+
+Only files with at least one resource are written.
+
+### Next steps after generation
 
 ```sh
 cd output/<account-dir>/
@@ -350,10 +501,24 @@ After `apply`, your New Relic resources are under Terraform management.
 
 ---
 
+## Regions
+
+| Value     | NerdGraph endpoint                        | Notes                                                  |
+|-----------|-------------------------------------------|--------------------------------------------------------|
+| `US`      | `https://api.newrelic.com/graphql`        | Default                                                |
+| `EU`      | `https://api.eu.newrelic.com/graphql`     |                                                        |
+| `FedRAMP` | `https://gov-api.newrelic.com/graphql`    | Generates `nerdgraph_api_url` override in provider.tf  |
+| `JP`      | `https://api.jp.newrelic.com/graphql`     | Japanese datacenter                                    |
+
+---
+
 ## API key permissions
 
-The tool requires a **User API key** (`NRAK-...`) with read access to the accounts you
-want to scan. No write permissions are needed — the tool only performs NerdGraph queries.
+The tool requires a **User API key** (`NRAK-...`).
+
+- **Audit and import modes** — read access to the accounts you want to scan.
+- **Cleanup mode** — write access is required in addition to read access, as the
+  tool calls NerdGraph delete mutations.
 
 ---
 
@@ -363,17 +528,6 @@ want to scan. No write permissions are needed — the tool only performs NerdGra
 - The underlying `newrelic-client-go/v2` library retries transient failures automatically
   using exponential back-off (`hashicorp/go-retryablehttp`).
 - Adjust `--rate-limit` if you have many accounts or see throttling errors.
-
----
-
-## Skipping resource types
-
-```sh
-# Skip dashboards and workloads
-./nr-tf-util --skip dashboards --skip workloads
-```
-
-Valid values match the **Fetcher name** column in the [Supported resources](#supported-resources) table.
 
 ---
 
@@ -395,8 +549,9 @@ Bug reports and pull requests are welcome at
 
 | Mode | Status | Description |
 |---|---|---|
+| `audit` | available | Detect hardcoded entity IDs and alert config health issues |
+| `cleanup` | available | Delete assets identified by an audit CSV |
 | `import` | available | Generate Terraform import blocks from existing resources |
-| `audit` | available | Detect hardcoded entity IDs that break on migration |
 | `generate` | planned | Generate baseline alert policies and dashboards for live entities |
 
 See [docs/generate-mode.md](docs/generate-mode.md) for the generate mode design.

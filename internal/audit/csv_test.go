@@ -30,6 +30,7 @@ func TestWriteCSV_Headers(t *testing.T) {
 	want := []string{
 		"account_id", "account_name",
 		"asset_type", "asset_id", "asset_name",
+		"nrql_query",
 		"location", "id_type", "id_value",
 		"resolved", "entity_name", "entity_type",
 		"suggestion",
@@ -84,13 +85,14 @@ func TestWriteCSV_IDFinding(t *testing.T) {
 	assertEqual(t, row, 2, "nrql_condition")
 	assertEqual(t, row, 3, "1234:99")
 	assertEqual(t, row, 4, "High Error Rate")
-	assertEqual(t, row, 5, "condition query")
-	assertEqual(t, row, 6, "appId")
-	assertEqual(t, row, 7, "555")
-	assertEqual(t, row, 8, "true")
-	assertEqual(t, row, 9, "Checkout Service")
-	assertEqual(t, row, 10, "APPLICATION")
-	assertEqual(t, row, 11, "Replace with: appName = 'Checkout Service'")
+	assertEqual(t, row, 5, "")              // nrql_query (not set on this finding)
+	assertEqual(t, row, 6, "condition query")
+	assertEqual(t, row, 7, "appId")
+	assertEqual(t, row, 8, "555")
+	assertEqual(t, row, 9, "true")
+	assertEqual(t, row, 10, "Checkout Service")
+	assertEqual(t, row, 11, "APPLICATION")
+	assertEqual(t, row, 12, "Replace with: appName = 'Checkout Service'")
 }
 
 func TestWriteCSV_ConfigFinding(t *testing.T) {
@@ -118,12 +120,13 @@ func TestWriteCSV_ConfigFinding(t *testing.T) {
 		t.Fatalf("expected 2 rows, got %d", len(rows))
 	}
 	row := rows[1]
-	assertEqual(t, row, 6, "")  // id_type empty
-	assertEqual(t, row, 7, "")  // id_value empty
-	assertEqual(t, row, 8, "false") // resolved false
-	assertEqual(t, row, 9, "")  // entity_name empty
-	assertEqual(t, row, 10, "") // entity_type empty
-	assertEqual(t, row, 11, "Condition is disabled — enable it or remove it to reduce policy noise")
+	assertEqual(t, row, 5, "")      // nrql_query (not set)
+	assertEqual(t, row, 7, "")      // id_type empty
+	assertEqual(t, row, 8, "")      // id_value empty
+	assertEqual(t, row, 9, "false") // resolved false
+	assertEqual(t, row, 10, "")     // entity_name empty
+	assertEqual(t, row, 11, "")     // entity_type empty
+	assertEqual(t, row, 12, "Condition is disabled — enable it or remove it to reduce policy noise")
 }
 
 func TestWriteCSV_MultipleAccounts(t *testing.T) {
