@@ -22,3 +22,6 @@ output/
 # Go test cache
 *.test
 coverage.out
+
+# Local dev notes (not for version control)
+DEVNOTES.md

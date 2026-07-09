@@ -269,5 +269,5 @@ func suggest(f Finding) string {
 		}
 		return "Monitor ID unresolved — monitor may have been deleted or is in another account"
 	}
-	return ""
+	return f.Suggestion // preserve pre-set suggestion for config findings (empty IDType)
 }

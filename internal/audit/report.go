@@ -8,27 +8,40 @@ import (
 
 // Print writes a human-readable audit report to w, grouped by account and asset.
 func Print(w io.Writer, results []*AuditResult) {
-	totalFindings := 0
+	totalIDRefs := 0
+	totalConfigIssues := 0
 	totalAssets := 0
 	totalUnresolved := 0
 
 	for _, r := range results {
 		printAccount(w, r)
-		totalFindings += len(r.Findings)
 		totalAssets += countAffectedAssets(r.Findings)
 		for _, f := range r.Findings {
-			if !f.Resolved {
-				totalUnresolved++
+			if f.IDType == "" {
+				totalConfigIssues++
+			} else {
+				totalIDRefs++
+				if !f.Resolved {
+					totalUnresolved++
+				}
 			}
 		}
 	}
 
 	fmt.Fprintf(w, "\n%s\n", strings.Repeat("═", 62))
 	fmt.Fprintf(w, "Overall summary\n")
-	fmt.Fprintf(w, "  Accounts  : %d\n", len(results))
-	fmt.Fprintf(w, "  Findings  : %d total  (%d resolved, %d unresolved)\n",
-		totalFindings, totalFindings-totalUnresolved, totalUnresolved)
-	fmt.Fprintf(w, "  Assets    : %d affected\n", totalAssets)
+	fmt.Fprintf(w, "  Accounts           : %d\n", len(results))
+	if totalIDRefs > 0 {
+		fmt.Fprintf(w, "  Hardcoded ID refs  : %d total  (%d resolved, %d unresolved)\n",
+			totalIDRefs, totalIDRefs-totalUnresolved, totalUnresolved)
+	}
+	if totalConfigIssues > 0 {
+		fmt.Fprintf(w, "  Config issues      : %d\n", totalConfigIssues)
+	}
+	if totalIDRefs == 0 && totalConfigIssues == 0 {
+		fmt.Fprintf(w, "  Findings           : none\n")
+	}
+	fmt.Fprintf(w, "  Assets affected    : %d\n", totalAssets)
 	fmt.Fprintln(w)
 }
 
@@ -36,7 +49,7 @@ func printAccount(w io.Writer, r *AuditResult) {
 	fmt.Fprintf(w, "\n%s\n", strings.Repeat("═", 62))
 
 	if len(r.Findings) == 0 {
-		fmt.Fprintf(w, "Account: %s (%d)   ✓ no hardcoded ID references found\n",
+		fmt.Fprintf(w, "Account: %s (%d)   ✓ no issues found\n",
 			r.Account.Name, r.Account.ID)
 	} else {
 		affected := countAffectedAssets(r.Findings)
@@ -101,12 +114,17 @@ func printAccount(w io.Writer, r *AuditResult) {
 
 			fmt.Fprintf(w, "  %s %s\n", connector, loc)
 			for _, f := range locFindings {
-				entityDesc := "[unresolved]"
-				if f.Resolved {
-					entityDesc = fmt.Sprintf("%s (%s)", f.EntityName, f.EntityType)
+				if f.IDType == "" {
+					// Config finding — no ID to resolve, just show the suggestion.
+					fmt.Fprintf(w, "  %s    %s\n", indent, f.Suggestion)
+				} else {
+					entityDesc := "[unresolved]"
+					if f.Resolved {
+						entityDesc = fmt.Sprintf("%s (%s)", f.EntityName, f.EntityType)
+					}
+					fmt.Fprintf(w, "  %s    %s %s → %s\n", indent, f.IDType, f.IDValue, entityDesc)
+					fmt.Fprintf(w, "  %s    suggestion: %s\n", indent, f.Suggestion)
 				}
-				fmt.Fprintf(w, "  %s    %s %s → %s\n", indent, f.IDType, f.IDValue, entityDesc)
-				fmt.Fprintf(w, "  %s    suggestion: %s\n", indent, f.Suggestion)
 			}
 		}
 	}
