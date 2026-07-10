@@ -35,6 +35,7 @@ var SupportedAssetTypes = map[string]bool{
 	"workload_entity":    true,
 	"workflow_entity":    true,
 	"synthetics_monitor": true,
+	"legacy_condition":   true,
 }
 
 // configFindingTypes map a virtual asset type to the asset_type column value it
@@ -43,6 +44,7 @@ var configFindingTypes = map[string]string{
 	"nrql_condition":     "nrql_condition",
 	"alert_policy":       "alert_policy",
 	"synthetics_monitor": "synthetics_monitor",
+	"legacy_condition":   "legacy_condition",
 }
 
 // ParseCSV reads an audit CSV, filters rows to those matching assetTypes,
@@ -128,7 +130,7 @@ func matchRow(row []string, col map[string]int, activeTypes []string) (Target, b
 
 	for _, vt := range activeTypes {
 		switch vt {
-		case "nrql_condition", "alert_policy", "synthetics_monitor":
+		case "nrql_condition", "alert_policy", "synthetics_monitor", "legacy_condition":
 			if idType == "" && csvAssetType == configFindingTypes[vt] {
 				return Target{
 					AccountID:   accountID,
@@ -173,8 +175,9 @@ func matchRow(row []string, col map[string]int, activeTypes []string) (Target, b
 
 // Run prints the operation plan, confirms with the user (unless dryRun), and
 // executes each operation sequentially. Progress is written to out; the
-// confirmation token is read from in.
-func Run(ctx context.Context, ng resources.NerdGrapher, targets []Target, dryRun bool, out io.Writer, in io.Reader) error {
+// confirmation token is read from in. rest may be nil when REST API access is
+// unavailable; legacy_condition targets will error at execution time if so.
+func Run(ctx context.Context, ng resources.NerdGrapher, rest LegacyConditionDeleter, targets []Target, dryRun bool, out io.Writer, in io.Reader) error {
 	if len(targets) == 0 {
 		fmt.Fprintln(out, "No assets matched the filter — nothing to delete.")
 		return nil
@@ -232,7 +235,7 @@ func Run(ctx context.Context, ng resources.NerdGrapher, targets []Target, dryRun
 	fmt.Fprintln(out)
 	var succeeded, failed int
 	for _, t := range targets {
-		if err := deleteAsset(ctx, ng, t); err != nil {
+		if err := deleteAsset(ctx, ng, rest, t); err != nil {
 			if t.IDValue != "" {
 				fmt.Fprintf(out, "  FAIL  [%s] %q (remove %s): %v\n", t.AssetType, t.AssetName, t.IDValue, err)
 			} else {

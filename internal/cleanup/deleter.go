@@ -3,13 +3,20 @@ package cleanup
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
-// deleteAsset dispatches to the correct NerdGraph operation based on virtual asset type.
-func deleteAsset(ctx context.Context, ng resources.NerdGrapher, t Target) error {
+// LegacyConditionDeleter deletes a single non-NRQL alert condition via the
+// New Relic REST API v2. Implemented by nrRESTClient in cmd/.
+type LegacyConditionDeleter interface {
+	DeleteLegacyCondition(ctx context.Context, conditionID int) error
+}
+
+// deleteAsset dispatches to the correct operation based on virtual asset type.
+func deleteAsset(ctx context.Context, ng resources.NerdGrapher, rest LegacyConditionDeleter, t Target) error {
 	switch t.AssetType {
 	case "nrql_condition":
 		// asset_id format: "accountId:conditionId"
@@ -33,9 +40,28 @@ func deleteAsset(ctx context.Context, ng resources.NerdGrapher, t Target) error 
 		// asset_id is the monitor entity GUID
 		return deleteSyntheticsMonitor(ctx, ng, t.AssetID)
 
+	case "legacy_condition":
+		// asset_id format: "policyId:conditionId"
+		return deleteLegacyCondition(ctx, rest, t.AssetID)
+
 	default:
 		return fmt.Errorf("unsupported asset type: %q", t.AssetType)
 	}
+}
+
+func deleteLegacyCondition(ctx context.Context, rest LegacyConditionDeleter, assetID string) error {
+	if rest == nil {
+		return fmt.Errorf("REST client not configured — cannot delete legacy conditions")
+	}
+	parts := strings.SplitN(assetID, ":", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("unexpected asset_id format for legacy_condition: %q", assetID)
+	}
+	conditionID, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return fmt.Errorf("invalid condition ID in asset_id %q: %w", assetID, err)
+	}
+	return rest.DeleteLegacyCondition(ctx, conditionID)
 }
 
 // ── Full deletions ────────────────────────────────────────────────────────────

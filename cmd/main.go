@@ -268,8 +268,10 @@ NEXT STEPS (after import mode)
 
 	limiter := ratelimit.New(*rateLimit)
 
+	restClient := newNRRESTClient(key, reg.RESTURL)
+
 	if *mode == "cleanup" {
-		runCleanup(ctx, ng, *csvOut, assetTypes, *dryRun)
+		runCleanup(ctx, ng, restClient, *csvOut, assetTypes, *dryRun)
 		return
 	}
 
@@ -319,8 +321,6 @@ NEXT STEPS (after import mode)
 	}
 
 	// ── Mode branch ────────────────────────────────────────────────────────────
-	restClient := newNRRESTClient(key, reg.RESTURL)
-
 	switch *mode {
 	case "import":
 		runImport(ctx, ng, limiter, accounts, skipSet, reg, *outDir, *dryRun, *verbose, *timeout, Version, printf, out)
@@ -504,7 +504,7 @@ func runAudit(
 
 // ── Cleanup mode ─────────────────────────────────────────────────────────────
 
-func runCleanup(ctx context.Context, ng resources.NerdGrapher, csvPath string, assetTypes []string, dryRun bool) {
+func runCleanup(ctx context.Context, ng resources.NerdGrapher, rest cleanup.LegacyConditionDeleter, csvPath string, assetTypes []string, dryRun bool) {
 	if csvPath == "" {
 		fmt.Fprintln(os.Stderr, "error: --csv <file> is required for cleanup mode")
 		os.Exit(1)
@@ -538,7 +538,7 @@ func runCleanup(ctx context.Context, ng resources.NerdGrapher, csvPath string, a
 		os.Exit(1)
 	}
 
-	if err := cleanup.Run(ctx, ng, targets, dryRun, os.Stdout, os.Stdin); err != nil {
+	if err := cleanup.Run(ctx, ng, rest, targets, dryRun, os.Stdout, os.Stdin); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
