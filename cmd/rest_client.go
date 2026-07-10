@@ -59,6 +59,11 @@ func (c *nrRESTClient) ListLegacyConditions(ctx context.Context, policyID int) (
 			return nil, readErr
 		}
 
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
+			// Policy not found in REST API — it was created via NerdGraph and has no
+			// legacy conditions. Treat as empty rather than an error.
+			break
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("REST API returned %d: %s", resp.StatusCode, string(body))
 		}
