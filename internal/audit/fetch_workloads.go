@@ -62,7 +62,7 @@ query($accountId: Int!) {
 
 	var findings []Finding
 	for _, wl := range resp.Actor.Account.Workload.Collections {
-		assetID := fmt.Sprintf("%d", wl.ID)
+		assetID := wl.GUID
 
 		// Static entity GUIDs — each is a direct hardcoded reference.
 		for _, entity := range wl.Entities {

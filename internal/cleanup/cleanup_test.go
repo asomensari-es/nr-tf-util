@@ -335,7 +335,7 @@ func TestRun_CorrectConfirmation_AlertPolicy(t *testing.T) {
 
 func TestRun_CorrectConfirmation_WorkloadEntity(t *testing.T) {
 	targets := []Target{
-		{AccountID: 1, AccountName: "Prod", AssetType: "workload_entity", AssetID: "42", AssetName: "Checkout Workload", IDValue: "ENTITY-1"},
+		{AccountID: 1, AccountName: "Prod", AssetType: "workload_entity", AssetID: "WL-GUID", AssetName: "Checkout Workload", IDValue: "ENTITY-1"},
 	}
 	mock := newMock(
 		workloadFetchResp("WL-GUID", "ENTITY-1", "ENTITY-2"),
@@ -416,12 +416,16 @@ func TestRemoveWorkloadEntity_Success(t *testing.T) {
 		workloadFetchResp("WL-GUID", "ENTITY-1", "ENTITY-2", "ENTITY-3"),
 		`{}`, // update response
 	)
-	err := removeWorkloadEntity(context.Background(), mock, 1, "42", "ENTITY-2")
+	err := removeWorkloadEntity(context.Background(), mock, 1, "WL-GUID", "ENTITY-2")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 2 {
 		t.Fatalf("expected 2 API calls (fetch + update), made %d", mock.callCount())
+	}
+	fetchVars := mock.callVars(0)
+	if fetchVars["workloadGuid"] != "WL-GUID" {
+		t.Errorf("fetch workloadGuid = %v, want WL-GUID", fetchVars["workloadGuid"])
 	}
 	updateVars := mock.callVars(1)
 	if updateVars["guid"] != "WL-GUID" {
@@ -440,7 +444,7 @@ func TestRemoveWorkloadEntity_Success(t *testing.T) {
 
 func TestRemoveWorkloadEntity_GUIDNotFound(t *testing.T) {
 	mock := newMock(workloadFetchResp("WL-GUID", "ENTITY-1"))
-	err := removeWorkloadEntity(context.Background(), mock, 1, "42", "ENTITY-NOT-HERE")
+	err := removeWorkloadEntity(context.Background(), mock, 1, "WL-GUID", "ENTITY-NOT-HERE")
 	if err == nil {
 		t.Fatal("expected error when GUID not in workload")
 	}
@@ -450,21 +454,10 @@ func TestRemoveWorkloadEntity_GUIDNotFound(t *testing.T) {
 }
 
 func TestRemoveWorkloadEntity_WorkloadNotFound(t *testing.T) {
-	mock := newMock(`{"actor":{"account":{"workload":{"collection":{"guid":"","entities":[]}}}}}`)
-	err := removeWorkloadEntity(context.Background(), mock, 1, "42", "ENTITY-1")
+	mock := newMock(`{"actor":{"account":{"workload":{"collection":null}}}}`)
+	err := removeWorkloadEntity(context.Background(), mock, 1, "WL-GUID-MISSING", "ENTITY-1")
 	if err == nil {
-		t.Fatal("expected error when workload has no GUID")
-	}
-}
-
-func TestRemoveWorkloadEntity_InvalidID(t *testing.T) {
-	mock := &mockNG{}
-	err := removeWorkloadEntity(context.Background(), mock, 1, "not-a-number", "GUID")
-	if err == nil {
-		t.Fatal("expected error for non-numeric workload ID")
-	}
-	if mock.callCount() != 0 {
-		t.Errorf("expected 0 API calls for invalid ID, made %d", mock.callCount())
+		t.Fatal("expected error when workload collection is null")
 	}
 }
 

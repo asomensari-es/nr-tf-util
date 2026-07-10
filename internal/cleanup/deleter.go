@@ -3,7 +3,6 @@ package cleanup
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
@@ -91,22 +90,15 @@ mutation($accountId: Int!, $id: ID!) {
 // ── Entity removal (read-modify-write) ───────────────────────────────────────
 
 // removeWorkloadEntity removes a single entity GUID from the static entity list
-// of a workload. It fetches the current list by numeric workload ID, drops the
+// of a workload. It fetches the current list by workload entity GUID, drops the
 // target GUID, then calls workloadUpdate with the new list.
-func removeWorkloadEntity(ctx context.Context, ng resources.NerdGrapher, accountID int, workloadIDStr string, entityGUID string) error {
-	workloadID, err := strconv.Atoi(workloadIDStr)
-	if err != nil {
-		return fmt.Errorf("invalid workload ID %q: %w", workloadIDStr, err)
-	}
-
-	// Fetch the workload's GUID and current static entity list.
+func removeWorkloadEntity(ctx context.Context, ng resources.NerdGrapher, accountID int, workloadGUID string, entityGUID string) error {
 	const fetchQuery = `
-query($accountId: Int!, $workloadId: Int!) {
+query($accountId: Int!, $workloadGuid: EntityGuid!) {
   actor {
     account(id: $accountId) {
       workload {
-        collection(id: $workloadId) {
-          guid
+        collection(guid: $workloadGuid) {
           entities { guid }
         }
       }
@@ -117,8 +109,7 @@ query($accountId: Int!, $workloadId: Int!) {
 		Actor struct {
 			Account struct {
 				Workload struct {
-					Collection struct {
-						GUID     string `json:"guid"`
+					Collection *struct {
 						Entities []struct {
 							GUID string `json:"guid"`
 						} `json:"entities"`
@@ -129,21 +120,21 @@ query($accountId: Int!, $workloadId: Int!) {
 	}
 
 	if err := ng.QueryWithResponseAndContext(ctx, fetchQuery, map[string]interface{}{
-		"accountId":  accountID,
-		"workloadId": workloadID,
+		"accountId":    accountID,
+		"workloadGuid": workloadGUID,
 	}, &fetchResp); err != nil {
 		return fmt.Errorf("fetch workload: %w", err)
 	}
 
-	wl := fetchResp.Actor.Account.Workload.Collection
-	if wl.GUID == "" {
-		return fmt.Errorf("workload %s not found or has no GUID", workloadIDStr)
+	coll := fetchResp.Actor.Account.Workload.Collection
+	if coll == nil {
+		return fmt.Errorf("workload %s not found", workloadGUID)
 	}
 
 	// Build updated entity list with the target GUID removed.
 	var newGUIDs []string
 	removed := false
-	for _, e := range wl.Entities {
+	for _, e := range coll.Entities {
 		if e.GUID == entityGUID {
 			removed = true
 			continue
@@ -151,7 +142,7 @@ query($accountId: Int!, $workloadId: Int!) {
 		newGUIDs = append(newGUIDs, e.GUID)
 	}
 	if !removed {
-		return fmt.Errorf("entity GUID %s not found in workload %s static entity list", entityGUID, workloadIDStr)
+		return fmt.Errorf("entity GUID %s not found in workload %s static entity list", entityGUID, workloadGUID)
 	}
 	if newGUIDs == nil {
 		newGUIDs = []string{} // ensure JSON encodes as [] not null
@@ -173,7 +164,7 @@ mutation($accountId: Int!, $guid: EntityGuid!, $entityGuids: [EntityGuid]!) {
 
 	return ng.QueryWithResponseAndContext(ctx, updateMutation, map[string]interface{}{
 		"accountId":   accountID,
-		"guid":        wl.GUID,
+		"guid":        workloadGUID,
 		"entityGuids": newGUIDs,
 	}, &updateResp)
 }
