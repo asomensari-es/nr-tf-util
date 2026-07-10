@@ -135,8 +135,8 @@ EXAMPLES — audit mode
   # Audit a single account and export findings to CSV
   nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
 
-  # Skip legacy-condition and uncovered-policy checks
-  nr-tf-util --mode audit --skip legacy_conditions --skip uncovered_alert_policies
+  # Skip service levels and uncovered-policy checks
+  nr-tf-util --mode audit --skip service_levels --skip uncovered_alert_policies
 
 EXAMPLES — cleanup mode
   # Dry-run: see what would be deleted from the CSV

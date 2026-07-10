@@ -156,7 +156,6 @@ func AllFetchers() []AuditFetcher {
 		&dashboardsAuditFetcher{},
 		&conditionsAuditFetcher{},
 		&disabledConditionsAuditFetcher{},
-		&legacyConditionsAuditFetcher{},
 		&workloadsAuditFetcher{},
 		&serviceLevelsAuditFetcher{},
 		&workflowsAuditFetcher{},
