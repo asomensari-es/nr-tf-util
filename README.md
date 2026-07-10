@@ -186,7 +186,6 @@ nr-tf-util --mode audit --skip synthetics_monitors
 
 # ID-reference checks only (skip all config health checks)
 nr-tf-util --mode audit \
-  --skip disabled_conditions \
   --skip legacy_conditions \
   --skip uncovered_alert_policies
 
@@ -247,7 +246,7 @@ terraform apply
 | `--region` | `US` | NerdGraph region: `US`, `EU`, `FedRAMP`, or `JP`. |
 | `--rate-limit` | `25` | Max NerdGraph API requests per second. |
 | `--max-retries` | `3` | Max retries for failed API calls. |
-| `--timeout` | `5m` | Per-account scan timeout (Go duration string, e.g. `2m30s`). |
+| `--timeout` | `15m` | Per-account scan timeout (Go duration string, e.g. `2m30s`). |
 | `--verbose` | `false` | Show additional detail in progress output. |
 | `--quiet` | `false` | Suppress all non-error output. |
 
@@ -289,9 +288,10 @@ terraform apply
 | Dashboards | `dashboards` | NRQL queries in every widget (`rawConfiguration`) |
 | NRQL alert conditions | `nrql_conditions` | Condition NRQL query string |
 | Workloads | `workloads` | Static entity GUID list + dynamic entity filter expressions |
-| Service levels | `service_levels` | Monitored entity GUID + events WHERE clauses |
+| Service levels | `service_levels` | Monitored entity GUID (via entity tag) |
 | Workflows | `workflows` | Issue filter predicate values |
 | Synthetic monitors | `synthetics_monitors` | Script body of SCRIPT_API and SCRIPT_BROWSER monitors |
+| Legacy metric conditions | `legacy_conditions` | Monitored entity IDs (`appId`, `browserId`, `mobileId`) — fetched via REST API v2 |
 
 #### Alert configuration health checks
 
@@ -299,7 +299,7 @@ terraform apply
 |---|---|---|---|
 | Disabled NRQL conditions | `disabled_conditions` | Conditions with `enabled=false` | A disabled condition never fires. It should be re-enabled if monitoring is still needed, or removed to keep the policy readable. |
 | Disabled synthetic monitors | `synthetics_monitors` | Monitors with `status=DISABLED` (any monitor type) | A disabled monitor produces no results and incurs no checks-per-month cost, but it clutters the monitors list and may give a false sense of coverage. |
-| Legacy metric conditions | `legacy_conditions` | APM/Browser/Mobile metric conditions (non-NRQL) | These predate NRQL alerting and are no longer the recommended format. NRQL conditions offer finer control, support streaming alerts, and will receive future New Relic improvements; legacy conditions will not. |
+| Legacy metric conditions | `legacy_conditions` | APM/Browser/Mobile metric conditions (non-NRQL) | These predate NRQL alerting and are no longer the recommended format. NRQL conditions offer finer control, support streaming alerts, and will receive future New Relic improvements; legacy conditions will not. Scanned via the REST API v2 (same User API key; no extra credential needed). |
 | Policies with no conditions | `uncovered_alert_policies` | Alert policies that have zero conditions | An empty policy can never generate an alert. It is dead configuration that clutters the policy list and may give a false sense of coverage. |
 | Policies with no notification | `uncovered_alert_policies` | Policies with at least one enabled condition but no aiWorkflow routing their alerts | When a condition fires, New Relic creates a violation and opens an issue — but if no workflow routes that issue to a destination, nobody is notified. This is one of the most common causes of silent alerting failures. |
 
@@ -536,12 +536,12 @@ After `apply`, your New Relic resources are under Terraform management.
 
 ## Regions
 
-| Value     | NerdGraph endpoint                        | Notes                                                  |
-|-----------|-------------------------------------------|--------------------------------------------------------|
-| `US`      | `https://api.newrelic.com/graphql`        | Default                                                |
-| `EU`      | `https://api.eu.newrelic.com/graphql`     |                                                        |
-| `FedRAMP` | `https://gov-api.newrelic.com/graphql`    | Generates `nerdgraph_api_url` override in provider.tf  |
-| `JP`      | `https://api.jp.newrelic.com/graphql`     | Japanese datacenter                                    |
+| Value     | NerdGraph endpoint                        | REST API v2 base URL                  | Notes                                                  |
+|-----------|-------------------------------------------|---------------------------------------|--------------------------------------------------------|
+| `US`      | `https://api.newrelic.com/graphql`        | `https://api.newrelic.com`            | Default                                                |
+| `EU`      | `https://api.eu.newrelic.com/graphql`     | `https://api.eu.newrelic.com`         |                                                        |
+| `FedRAMP` | `https://gov-api.newrelic.com/graphql`    | `https://gov-api.newrelic.com`        | Generates `nerdgraph_api_url` override in provider.tf  |
+| `JP`      | `https://api.jp.newrelic.com/graphql`     | `https://api.jp.newrelic.com`         | Japanese datacenter                                    |
 
 ---
 
@@ -550,6 +550,8 @@ After `apply`, your New Relic resources are under Terraform management.
 The tool requires a **User API key** (`NRAK-...`).
 
 - **Audit and import modes** — read access to the accounts you want to scan.
+  The same key is used for both NerdGraph queries and REST API v2 calls (legacy
+  conditions). No additional credential is needed.
 - **Cleanup mode** — write access is required in addition to read access, as the
   tool calls NerdGraph delete mutations.
 
@@ -557,10 +559,14 @@ The tool requires a **User API key** (`NRAK-...`).
 
 ## Rate limiting and retries
 
-- A token-bucket rate limiter (default 25 req/s) prevents hitting New Relic's API limits.
+- A token-bucket rate limiter (default 25 req/s) prevents hitting New Relic's NerdGraph
+  API limits.
 - The underlying `newrelic-client-go/v2` library retries transient failures automatically
   using exponential back-off (`hashicorp/go-retryablehttp`).
 - Adjust `--rate-limit` if you have many accounts or see throttling errors.
+- Legacy condition scanning makes one REST API v2 call per alert policy. Accounts with
+  many policies may take additional time during the `legacy_conditions` check. Use
+  `--skip legacy_conditions` to skip this check if speed is a priority.
 
 ---
 

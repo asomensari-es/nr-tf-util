@@ -103,7 +103,7 @@ FILTERING
     dashboards               nrql_conditions     (covers disabled checks too)
     workloads                service_levels
     workflows                synthetics_monitors
-    legacy_conditions        (notice only — NerdGraph API removed)
+    legacy_conditions        (scanned via REST API v2; same key as NerdGraph)
 
 AUDIT MODE FLAGS
   --csv <file>          Write findings to a CSV file (e.g. --csv findings.csv)
@@ -319,11 +319,13 @@ NEXT STEPS (after import mode)
 	}
 
 	// ── Mode branch ────────────────────────────────────────────────────────────
+	restClient := newNRRESTClient(key, reg.RESTURL)
+
 	switch *mode {
 	case "import":
 		runImport(ctx, ng, limiter, accounts, skipSet, reg, *outDir, *dryRun, *verbose, *timeout, Version, printf, out)
 	case "audit":
-		runAudit(ctx, ng, limiter, accounts, skipSet, *timeout, printf, *csvOut)
+		runAudit(ctx, ng, limiter, accounts, skipSet, *timeout, printf, *csvOut, restClient)
 	}
 }
 
@@ -441,8 +443,9 @@ func runAudit(
 	timeout time.Duration,
 	printf func(string, ...interface{}),
 	csvPath string,
+	restClient audit.LegacyConditionsClient,
 ) {
-	auditor := audit.New(ng, limiter, audit.Options{Skip: skipSet}, os.Stdout)
+	auditor := audit.New(ng, restClient, limiter, audit.Options{Skip: skipSet}, os.Stdout)
 	resolver := audit.NewResolver(ng, limiter)
 
 	start := time.Now()

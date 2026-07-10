@@ -14,6 +14,11 @@ type Region struct {
 	// NerdGraphURL is the GraphQL endpoint the scanner will query.
 	NerdGraphURL string
 
+	// RESTURL is the base URL for the New Relic REST API v2 (no trailing slash,
+	// no path). Used to query legacy alert conditions that are not accessible
+	// via NerdGraph.
+	RESTURL string
+
 	// ClientRegion is the value passed to newrelic.ConfigRegion() when
 	// building the New Relic SDK client.
 	ClientRegion string
@@ -31,11 +36,13 @@ var regions = map[string]Region{
 	"US": {
 		Name:         "US",
 		NerdGraphURL: "https://api.newrelic.com/graphql",
+		RESTURL:      "https://api.newrelic.com",
 		ClientRegion: "US",
 	},
 	"EU": {
 		Name:         "EU",
 		NerdGraphURL: "https://api.eu.newrelic.com/graphql",
+		RESTURL:      "https://api.eu.newrelic.com",
 		ClientRegion: "EU",
 	},
 	// FedRAMP uses the US client region but a dedicated, FedRAMP-compliant
@@ -44,6 +51,7 @@ var regions = map[string]Region{
 	"FEDRAMP": {
 		Name:              "FedRAMP",
 		NerdGraphURL:      "https://gov-api.newrelic.com/graphql",
+		RESTURL:           "https://gov-api.newrelic.com",
 		ClientRegion:      "US",
 		NerdGraphOverride: "https://gov-api.newrelic.com/graphql",
 	},
@@ -51,6 +59,7 @@ var regions = map[string]Region{
 	"JP": {
 		Name:         "JP",
 		NerdGraphURL: "https://api.jp.newrelic.com/graphql",
+		RESTURL:      "https://api.jp.newrelic.com",
 		ClientRegion: "JP",
 	},
 }
