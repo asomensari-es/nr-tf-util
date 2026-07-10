@@ -70,16 +70,20 @@ func (f *legacyConditionsAuditFetcher) Fetch(ctx context.Context, ng resources.N
 		for _, cond := range conditions {
 			assetID := fmt.Sprintf("%d:%d", policyID, cond.ID)
 
+			// Always surface every legacy condition as a migration target.
+			suggestion := fmt.Sprintf("Legacy %s condition — migrate to a NRQL alert condition", cond.Type)
 			if !cond.Enabled {
-				findings = append(findings, Finding{
-					AssetType:  "legacy_condition",
-					AssetName:  cond.Name,
-					AssetID:    assetID,
-					Location:   "condition configuration",
-					Suggestion: "Condition is disabled — enable it or remove it to reduce policy noise",
-				})
+				suggestion = fmt.Sprintf("Disabled legacy %s condition — remove it or migrate to a NRQL alert condition", cond.Type)
 			}
+			findings = append(findings, Finding{
+				AssetType:  "legacy_condition",
+				AssetName:  cond.Name,
+				AssetID:    assetID,
+				Location:   "condition type",
+				Suggestion: suggestion,
+			})
 
+			// Additionally emit per-entity findings so hardcoded IDs can be resolved.
 			idType := legacyConditionIDType(cond.Type)
 			for _, entityID := range cond.Entities {
 				findings = append(findings, Finding{
