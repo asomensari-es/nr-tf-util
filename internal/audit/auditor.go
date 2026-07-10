@@ -134,6 +134,20 @@ func (a *Auditor) auditOne(ctx context.Context, acct resources.Account) (*AuditR
 		}
 	}
 
+	// Static notices for checks that cannot be performed via NerdGraph.
+	if !a.opts.Skip["legacy_conditions"] {
+		result.Findings = append(result.Findings, Finding{
+			AssetType: "legacy_condition",
+			AssetName: "legacy conditions",
+			AssetID:   "n/a",
+			Location:  "audit limitation",
+			Suggestion: "Legacy APM/Browser/Mobile metric conditions cannot be scanned — " +
+				"the NerdGraph API field has been removed. Check alert policies manually " +
+				"and recreate any remaining legacy conditions as NRQL alert conditions.",
+		})
+		fmt.Fprintf(a.out, "    %-30s    1 notice(s)\n", "legacy_conditions")
+	}
+
 	// Sort for deterministic output: asset type → asset name → location.
 	sort.Slice(result.Findings, func(i, j int) bool {
 		a, b := result.Findings[i], result.Findings[j]
