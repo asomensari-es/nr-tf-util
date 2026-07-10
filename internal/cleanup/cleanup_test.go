@@ -258,7 +258,7 @@ func TestParseCSV_EntityDeduplication_DifferentGUIDs(t *testing.T) {
 func TestRun_NoTargets(t *testing.T) {
 	mock := &mockNG{}
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, nil, false, &out, strings.NewReader("")); err != nil {
+	if err := Run(context.Background(), mock, nil, nil, false, &out, strings.NewReader("")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 0 {
@@ -272,7 +272,7 @@ func TestRun_DryRun(t *testing.T) {
 	}
 	mock := &mockNG{}
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, true, &out, strings.NewReader("")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, true, &out, strings.NewReader("")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 0 {
@@ -289,7 +289,7 @@ func TestRun_WrongConfirmation(t *testing.T) {
 	}
 	mock := &mockNG{}
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("yes\n")); err == nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("yes\n")); err == nil {
 		t.Fatal("expected error for wrong confirmation, got nil")
 	}
 	if mock.callCount() != 0 {
@@ -303,7 +303,7 @@ func TestRun_CorrectConfirmation_NRQLCondition(t *testing.T) {
 	}
 	mock := &mockNG{}
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 1 {
@@ -324,7 +324,7 @@ func TestRun_CorrectConfirmation_AlertPolicy(t *testing.T) {
 	}
 	mock := &mockNG{}
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	vars := mock.callVars(0)
@@ -342,7 +342,7 @@ func TestRun_CorrectConfirmation_WorkloadEntity(t *testing.T) {
 		`{}`, // update response
 	)
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 2 {
@@ -362,7 +362,7 @@ func TestRun_CorrectConfirmation_WorkflowEntity(t *testing.T) {
 	}
 	mock := newMock(workflowFetchResp("wf-1", predicates), workflowUpdateOKResp())
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 2 {
@@ -380,7 +380,7 @@ func TestRun_PartialFailure_ReportsError(t *testing.T) {
 	}
 	mock := &mockNG{err: errors.New("API unavailable")}
 	var out bytes.Buffer
-	err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 2 assets\n"))
+	err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 2 assets\n"))
 	if err == nil {
 		t.Fatal("expected error when deletions fail")
 	}
@@ -565,7 +565,7 @@ func TestRemoveWorkflowEntity_WorkflowNotFound(t *testing.T) {
 
 func TestDeleteAsset_UnsupportedType(t *testing.T) {
 	mock := newMock()
-	err := deleteAsset(context.Background(), mock, Target{
+	err := deleteAsset(context.Background(), mock, nil, Target{
 		AssetType: "unsupported_type",
 		AssetID:   "123",
 	})
@@ -635,7 +635,7 @@ func TestRun_CorrectConfirmation_SyntheticsMonitor(t *testing.T) {
 	}
 	mock := newMock(`{"syntheticsDeleteMonitor":{"deletedGuid":"MON-GUID-42"}}`)
 	var out bytes.Buffer
-	if err := Run(context.Background(), mock, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+	if err := Run(context.Background(), mock, nil, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if mock.callCount() != 1 {
@@ -644,6 +644,87 @@ func TestRun_CorrectConfirmation_SyntheticsMonitor(t *testing.T) {
 	vars := mock.callVars(0)
 	if vars["guid"] != "MON-GUID-42" {
 		t.Errorf("guid = %v, want MON-GUID-42", vars["guid"])
+	}
+	if !strings.Contains(out.String(), "OK") {
+		t.Errorf("expected OK in output, got: %q", out.String())
+	}
+}
+
+// ── Legacy condition deletion tests ──────────────────────────────────────────
+
+type mockRESTClient struct {
+	calls []int
+	err   error
+}
+
+func (m *mockRESTClient) DeleteLegacyCondition(_ context.Context, conditionID int) error {
+	m.calls = append(m.calls, conditionID)
+	return m.err
+}
+
+func TestParseCSV_LegacyCondition(t *testing.T) {
+	csv := makeCSV(
+		// migration-notice row (id_type empty) — should be matched
+		configRow("1", "Prod", "legacy_condition", "10:55", "Apdex", "Legacy apm_app_metric condition"),
+		// entity-ID row (id_type non-empty) — should be skipped
+		"1,Prod,legacy_condition,10:55,Apdex,,monitored entities list,appId,111111,false,,,",
+	)
+	targets, err := ParseCSV(strings.NewReader(csv), []string{"legacy_condition"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(targets) != 1 {
+		t.Fatalf("got %d targets, want 1 (only migration-notice row)", len(targets))
+	}
+	if targets[0].AssetType != "legacy_condition" {
+		t.Errorf("AssetType = %q, want legacy_condition", targets[0].AssetType)
+	}
+	if targets[0].AssetID != "10:55" {
+		t.Errorf("AssetID = %q, want 10:55", targets[0].AssetID)
+	}
+}
+
+func TestDeleteLegacyCondition_Success(t *testing.T) {
+	rest := &mockRESTClient{}
+	if err := deleteLegacyCondition(context.Background(), rest, "10:55"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rest.calls) != 1 || rest.calls[0] != 55 {
+		t.Errorf("expected DeleteLegacyCondition(55), got calls=%v", rest.calls)
+	}
+}
+
+func TestDeleteLegacyCondition_NilRest(t *testing.T) {
+	if err := deleteLegacyCondition(context.Background(), nil, "10:55"); err == nil {
+		t.Fatal("expected error when REST client is nil")
+	}
+}
+
+func TestDeleteLegacyCondition_BadAssetID(t *testing.T) {
+	rest := &mockRESTClient{}
+	if err := deleteLegacyCondition(context.Background(), rest, "no-colon"); err == nil {
+		t.Fatal("expected error for malformed asset_id")
+	}
+	if len(rest.calls) != 0 {
+		t.Errorf("expected no REST calls on bad asset_id, got %d", len(rest.calls))
+	}
+}
+
+func TestRun_LegacyCondition(t *testing.T) {
+	targets := []Target{
+		{AccountID: 1, AccountName: "Prod", AssetType: "legacy_condition", AssetID: "10:55", AssetName: "Apdex"},
+	}
+	ng := &mockNG{}
+	rest := &mockRESTClient{}
+	var out bytes.Buffer
+	if err := Run(context.Background(), ng, rest, targets, false, &out, strings.NewReader("delete 1 assets\n")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ng.callCount() != 0 {
+		t.Errorf("expected 0 NerdGraph calls for legacy_condition, got %d", ng.callCount())
+	}
+	if len(rest.calls) != 1 || rest.calls[0] != 55 {
+		t.Errorf("expected REST DeleteLegacyCondition(55), got calls=%v", rest.calls)
 	}
 	if !strings.Contains(out.String(), "OK") {
 		t.Errorf("expected OK in output, got: %q", out.String())

@@ -27,6 +27,26 @@ func newNRRESTClient(apiKey, baseURL string) *nrRESTClient {
 	}
 }
 
+// DeleteLegacyCondition deletes a single non-NRQL condition via the REST API v2.
+func (c *nrRESTClient) DeleteLegacyCondition(ctx context.Context, conditionID int) error {
+	reqURL := fmt.Sprintf("%s/v2/alerts_conditions/%d.json", c.baseURL, conditionID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, reqURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Api-Key", c.apiKey)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("REST API returned %d: %s", resp.StatusCode, string(body))
+	}
+	return nil
+}
+
 // ListLegacyConditions fetches all non-NRQL conditions for policyID, handling
 // REST API v2 page-based pagination internally.
 func (c *nrRESTClient) ListLegacyConditions(ctx context.Context, policyID int) ([]audit.LegacyCondition, error) {
