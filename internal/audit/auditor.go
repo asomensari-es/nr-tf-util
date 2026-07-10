@@ -50,17 +50,20 @@ type Options struct {
 // Auditor orchestrates all audit fetchers across accounts.
 type Auditor struct {
 	ng      resources.NerdGrapher
+	rest    LegacyConditionsClient // nil → legacy_conditions returns a static notice
 	limiter *ratelimit.Limiter
 	opts    Options
 	out     io.Writer
 }
 
-// New creates an Auditor. out receives progress lines; pass nil to silence.
-func New(ng resources.NerdGrapher, limiter *ratelimit.Limiter, opts Options, out io.Writer) *Auditor {
+// New creates an Auditor. rest may be nil when REST API access is unavailable,
+// in which case legacy_conditions emits a static notice instead of scanning.
+// out receives progress lines; pass nil to silence.
+func New(ng resources.NerdGrapher, rest LegacyConditionsClient, limiter *ratelimit.Limiter, opts Options, out io.Writer) *Auditor {
 	if out == nil {
 		out = io.Discard
 	}
-	return &Auditor{ng: ng, limiter: limiter, opts: opts, out: out}
+	return &Auditor{ng: ng, rest: rest, limiter: limiter, opts: opts, out: out}
 }
 
 // Audit runs all enabled fetchers for each account in sequence (fetchers run
@@ -87,7 +90,7 @@ type fetchResult struct {
 // auditOne runs all enabled fetchers concurrently for a single account.
 func (a *Auditor) auditOne(ctx context.Context, acct resources.Account) (*AuditResult, error) {
 	rlng := &rateLimitedNG{ng: a.ng, limiter: a.limiter}
-	fetchers := AllFetchers()
+	fetchers := AllFetchers(a.rest)
 
 	ch := make(chan fetchResult, len(fetchers))
 	var wg sync.WaitGroup
@@ -150,18 +153,18 @@ func (a *Auditor) auditOne(ctx context.Context, acct resources.Account) (*AuditR
 }
 
 // AllFetchers returns every registered AuditFetcher in display order.
-// Add new asset types here.
-func AllFetchers() []AuditFetcher {
+// rest is passed to legacyConditionsAuditFetcher; pass nil when REST access is
+// unavailable and the fetcher will emit a static notice instead.
+func AllFetchers(rest LegacyConditionsClient) []AuditFetcher {
 	return []AuditFetcher{
 		&dashboardsAuditFetcher{},
 		&conditionsAuditFetcher{},
-		&disabledConditionsAuditFetcher{},
-		&legacyConditionsAuditFetcher{},
 		&workloadsAuditFetcher{},
 		&serviceLevelsAuditFetcher{},
 		&workflowsAuditFetcher{},
 		&syntheticsAuditFetcher{},
 		&uncoveredPoliciesAuditFetcher{},
+		&legacyConditionsAuditFetcher{rest: rest},
 	}
 }
 

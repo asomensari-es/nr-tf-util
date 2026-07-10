@@ -48,7 +48,7 @@ func main() {
 		outDir     = flag.String("out", "./output", "Root directory for generated files (import mode only)")
 		rateLimit  = flag.Int("rate-limit", 25, "Max API requests per second")
 		maxRetries = flag.Int("max-retries", 3, "Max retries for failed API calls")
-		timeout    = flag.Duration("timeout", 5*time.Minute, "Per-account scan timeout")
+		timeout    = flag.Duration("timeout", 15*time.Minute, "Per-account scan timeout")
 		dryRun     = flag.Bool("dry-run", false, "Print what would be written without writing files (import mode only)")
 		verbose    = flag.Bool("verbose", false, "Show per-fetcher timing details")
 		quiet      = flag.Bool("quiet", false, "Suppress all non-error output")
@@ -100,9 +100,10 @@ FILTERING
     service_levels           workloads
 
   Audit mode asset types:
-    dashboards               nrql_conditions
+    dashboards               nrql_conditions     (covers disabled checks too)
     workloads                service_levels
     workflows                synthetics_monitors
+    legacy_conditions        (scanned via REST API v2; same key as NerdGraph)
 
 AUDIT MODE FLAGS
   --csv <file>          Write findings to a CSV file (e.g. --csv findings.csv)
@@ -124,7 +125,7 @@ BEHAVIOUR
   --quiet               Suppress all non-error output
   --rate-limit <n>      Max API requests per second (default: 25)
   --max-retries <n>     Max retries on API failure (default: 3)
-  --timeout <duration>  Per-account timeout, e.g. 2m30s (default: 5m)
+  --timeout <duration>  Per-account timeout, e.g. 2m30s (default: 15m)
 
 EXAMPLES — audit mode
   export NEW_RELIC_API_KEY=NRAK-...
@@ -135,7 +136,7 @@ EXAMPLES — audit mode
   # Audit a single account and export findings to CSV
   nr-tf-util --mode audit --account-id 2883194 --csv findings.csv
 
-  # Skip legacy-condition and uncovered-policy checks
+  # Skip the legacy-conditions notice and uncovered-policy checks
   nr-tf-util --mode audit --skip legacy_conditions --skip uncovered_alert_policies
 
 EXAMPLES — cleanup mode
@@ -318,11 +319,13 @@ NEXT STEPS (after import mode)
 	}
 
 	// ── Mode branch ────────────────────────────────────────────────────────────
+	restClient := newNRRESTClient(key, reg.RESTURL)
+
 	switch *mode {
 	case "import":
 		runImport(ctx, ng, limiter, accounts, skipSet, reg, *outDir, *dryRun, *verbose, *timeout, Version, printf, out)
 	case "audit":
-		runAudit(ctx, ng, limiter, accounts, skipSet, *timeout, printf, *csvOut)
+		runAudit(ctx, ng, limiter, accounts, skipSet, *timeout, printf, *csvOut, restClient)
 	}
 }
 
@@ -440,8 +443,9 @@ func runAudit(
 	timeout time.Duration,
 	printf func(string, ...interface{}),
 	csvPath string,
+	restClient audit.LegacyConditionsClient,
 ) {
-	auditor := audit.New(ng, limiter, audit.Options{Skip: skipSet}, os.Stdout)
+	auditor := audit.New(ng, restClient, limiter, audit.Options{Skip: skipSet}, os.Stdout)
 	resolver := audit.NewResolver(ng, limiter)
 
 	start := time.Now()

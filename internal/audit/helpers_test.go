@@ -17,7 +17,7 @@ func mustJSON(v interface{}) []byte {
 }
 
 // mockNG is a thread-safe NerdGrapher that returns pre-canned JSON responses in
-// FIFO order. Safe for concurrent callers (e.g. legacyConditionsAuditFetcher).
+// FIFO order. Safe for concurrent callers.
 type mockNG struct {
 	mu        sync.Mutex
 	responses []string

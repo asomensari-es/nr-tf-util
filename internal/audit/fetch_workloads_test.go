@@ -25,8 +25,8 @@ func TestWorkloadsAuditFetcher_StaticEntities(t *testing.T) {
 		if f.AssetType != "workload" {
 			t.Errorf("AssetType = %q, want workload", f.AssetType)
 		}
-		if f.AssetID != "42" {
-			t.Errorf("AssetID = %q, want 42", f.AssetID)
+		if f.AssetID != "WL-GUID-1" {
+			t.Errorf("AssetID = %q, want WL-GUID-1", f.AssetID)
 		}
 		if f.AssetName != "Checkout Service" {
 			t.Errorf("AssetName = %q, want Checkout Service", f.AssetName)

@@ -3,113 +3,114 @@ package audit
 import (
 	"context"
 	"fmt"
-	"sync"
+	"strconv"
 
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
-// legacyConditionsAuditFetcher flags APM / Browser / Mobile metric alert conditions
-// (non-NRQL types) that should be migrated to NRQL conditions.
+// LegacyConditionsClient lists non-NRQL (legacy) alert conditions via the
+// New Relic REST API v2. These conditions cannot be queried via NerdGraph
+// because the relevant query field has been removed from the API.
+type LegacyConditionsClient interface {
+	// ListLegacyConditions returns all non-NRQL conditions for the given policy.
+	// Implementations must handle REST API pagination internally.
+	ListLegacyConditions(ctx context.Context, policyID int) ([]LegacyCondition, error)
+}
+
+// LegacyCondition is a non-NRQL alert condition as returned by the REST API v2.
+type LegacyCondition struct {
+	ID       int      `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`     // apm_app_metric, browser_metric, mobile_metric, etc.
+	Enabled  bool     `json:"enabled"`
+	Entities []string `json:"entities"` // entity IDs monitored by the condition
+}
+
+// legacyConditionsAuditFetcher scans legacy (non-NRQL) alert conditions for
+// hardcoded entity ID references and disabled conditions. It uses NerdGraph to
+// list all policies and the REST API v2 to retrieve each policy's conditions,
+// since NerdGraph no longer exposes legacy condition data.
 //
-// NerdGraph has no account-wide search for these — they are only accessible per
-// policy via alerts.conditions(policyId). This fetcher fetches all policies first,
-// then fires one concurrent NerdGraph request per policy (all going through the
-// shared rate limiter). Verify the field name against the NerdGraph schema explorer
-// if queries return an error.
-type legacyConditionsAuditFetcher struct{}
+// When rest is nil, a static notice finding is returned informing the user that
+// these conditions could not be scanned.
+type legacyConditionsAuditFetcher struct {
+	rest LegacyConditionsClient
+}
 
 func (f *legacyConditionsAuditFetcher) Name() string { return "legacy_conditions" }
 
 func (f *legacyConditionsAuditFetcher) Fetch(ctx context.Context, ng resources.NerdGrapher, accountID int) ([]Finding, error) {
+	if f.rest == nil {
+		return []Finding{{
+			AssetType:  "legacy_condition",
+			AssetName:  "legacy conditions",
+			AssetID:    "n/a",
+			Location:   "audit limitation",
+			Suggestion: "Legacy conditions could not be scanned — REST API client not configured.",
+		}}, nil
+	}
+
 	policies, err := fetchAllPolicies(ctx, ng, accountID)
 	if err != nil {
 		return nil, err
 	}
 
-	type policyResult struct {
-		findings []Finding
-		err      error
-	}
-
-	ch := make(chan policyResult, len(policies))
-	var wg sync.WaitGroup
-
-	for _, p := range policies {
-		p := p
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			findings, err := fetchLegacyConditionsForPolicy(ctx, ng, accountID, p)
-			ch <- policyResult{findings: findings, err: err}
-		}()
-	}
-	go func() { wg.Wait(); close(ch) }()
-
 	var findings []Finding
-	var firstErr error
-	for r := range ch {
-		if r.err != nil {
-			if firstErr == nil {
-				firstErr = r.err
-			}
+	for _, policy := range policies {
+		policyID, err := strconv.Atoi(policy.ID)
+		if err != nil {
 			continue
 		}
-		findings = append(findings, r.findings...)
-	}
-	return findings, firstErr
-}
 
-func fetchLegacyConditionsForPolicy(ctx context.Context, ng resources.NerdGrapher, accountID int, policy policyRef) ([]Finding, error) {
-	const query = `
-query($accountId: Int!, $policyId: ID!) {
-  actor {
-    account(id: $accountId) {
-      alerts {
-        conditions(policyId: $policyId) {
-          conditions {
-            id
-            name
-            type
-            enabled
-          }
-        }
-      }
-    }
-  }
-}`
+		conditions, err := f.rest.ListLegacyConditions(ctx, policyID)
+		if err != nil {
+			return nil, fmt.Errorf("policy %s: listing legacy conditions: %w", policy.ID, err)
+		}
 
-	type condResp struct {
-		Actor struct {
-			Account struct {
-				Alerts struct {
-					Conditions struct {
-						Conditions []struct {
-							ID      string `json:"id"`
-							Name    string `json:"name"`
-							Type    string `json:"type"`
-							Enabled bool   `json:"enabled"`
-						} `json:"conditions"`
-					} `json:"conditions"`
-				} `json:"alerts"`
-			} `json:"account"`
-		} `json:"actor"`
-	}
+		for _, cond := range conditions {
+			assetID := fmt.Sprintf("%d:%d", policyID, cond.ID)
 
-	var resp condResp
-	vars := map[string]interface{}{"accountId": accountID, "policyId": policy.ID}
-	if err := ng.QueryWithResponseAndContext(ctx, query, vars, &resp); err != nil {
-		return nil, fmt.Errorf("policy %s (%s): %w", policy.ID, policy.Name, err)
-	}
+			// Always surface every legacy condition as a migration target.
+			suggestion := fmt.Sprintf("Legacy %s condition — migrate to a NRQL alert condition", cond.Type)
+			if !cond.Enabled {
+				suggestion = fmt.Sprintf("Disabled legacy %s condition — remove it or migrate to a NRQL alert condition", cond.Type)
+			}
+			findings = append(findings, Finding{
+				AssetType:  "legacy_condition",
+				AssetName:  cond.Name,
+				AssetID:    assetID,
+				Location:   "condition type",
+				Suggestion: suggestion,
+			})
 
-	var findings []Finding
-	for _, c := range resp.Actor.Account.Alerts.Conditions.Conditions {
-		findings = append(findings, Finding{
-			AssetType:  "alert_condition",
-			AssetName:  c.Name,
-			AssetID:    fmt.Sprintf("%d:%s", accountID, c.ID),
-			Location:   fmt.Sprintf("policy: %s", policy.Name),
-			Suggestion: fmt.Sprintf("Legacy %s condition — recreate as a NRQL alert condition for long-term support", c.Type),
-		})
+			// Additionally emit per-entity findings so hardcoded IDs can be resolved.
+			idType := legacyConditionIDType(cond.Type)
+			for _, entityID := range cond.Entities {
+				findings = append(findings, Finding{
+					AssetType: "legacy_condition",
+					AssetName: cond.Name,
+					AssetID:   assetID,
+					Location:  "monitored entities list",
+					IDType:    idType,
+					IDValue:   entityID,
+				})
+			}
+		}
 	}
 	return findings, nil
+}
+
+// legacyConditionIDType maps a legacy condition type to the IDType label used
+// in findings so the resolver can match entity IDs to live entities.
+func legacyConditionIDType(condType string) string {
+	switch condType {
+	case "apm_app_metric", "apm_jvm_metric", "apm_kt_metric":
+		return "appId"
+	case "browser_metric":
+		return "browserId"
+	case "mobile_metric":
+		return "mobileId"
+	default:
+		return "entityId"
+	}
 }

@@ -60,8 +60,15 @@ func printAccount(w io.Writer, r *AuditResult) {
 
 	if len(r.Errors) > 0 {
 		fmt.Fprintln(w)
+		hasTimeout := false
 		for name, err := range r.Errors {
 			fmt.Fprintf(w, "  [error] %s: %v\n", name, err)
+			if strings.Contains(err.Error(), "deadline exceeded") {
+				hasTimeout = true
+			}
+		}
+		if hasTimeout {
+			fmt.Fprintln(w, "  hint: one or more fetchers timed out — try --timeout 20m, or use --skip <fetcher> to exclude slow checks")
 		}
 	}
 
