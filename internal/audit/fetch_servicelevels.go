@@ -2,134 +2,102 @@ package audit
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
-// serviceLevelsAuditFetcher scans service level indicators (SLIs) for two types
-// of hardcoded references:
-//  1. entityGuid — the entity the SLI is monitoring (direct field, always present).
-//  2. Hardcoded IDs in the events WHERE clauses (validEvents, goodEvents, badEvents).
+// serviceLevelsAuditFetcher scans service level indicators (SLIs) for hardcoded
+// entityGuid references (the entity each SLI monitors).
 //
-// Uses actor.account.serviceLevels.serviceLevelIndicators directly; the two-phase
-// entitySearch + actor.entities approach fails because service level entities are
-// returned as ExternalEntity by entities(guids:) which has no SLI-specific fields,
-// and ServiceLevelIndicatorEntity is not a valid NerdGraph type.
+// SLI entities (domain=EXT, type=SERVICE_LEVEL) are not accessible via
+// actor.entities(guids:) with SLI-specific fields, and actor.account.serviceLevels
+// does not exist in NerdGraph. Instead, we use entitySearch (which returns base
+// EntityOutline fields) and extract the monitored entity GUID from the entity's
+// tags — SLI entities expose it as a tag with key "entityGuid".
+//
+// Event WHERE clause scanning is not implemented here because the events data
+// (validEvents/goodEvents/badEvents) is only accessible through a dedicated
+// NerdGraph service-level API that is not part of the entity graph.
 type serviceLevelsAuditFetcher struct{}
 
 func (f *serviceLevelsAuditFetcher) Name() string { return "service_levels" }
 
 func (f *serviceLevelsAuditFetcher) Fetch(ctx context.Context, ng resources.NerdGrapher, accountID int) ([]Finding, error) {
 	const query = `
-query($accountId: Int!, $cursor: String) {
+query($searchQuery: String!, $cursor: String) {
   actor {
-    account(id: $accountId) {
-      serviceLevels {
-        serviceLevelIndicators(cursor: $cursor) {
-          nextCursor
-          entities {
-            guid
-            name
-            entityGuid
-            events {
-              validEvents { from where }
-              goodEvents  { from where }
-              badEvents   { from where }
-            }
-          }
+    entitySearch(query: $searchQuery) {
+      results(cursor: $cursor) {
+        entities {
+          guid
+          name
+          tags { key values }
         }
+        nextCursor
       }
     }
   }
 }`
 
-	type sliEntry struct {
-		GUID       string `json:"guid"`
-		Name       string `json:"name"`
-		EntityGUID string `json:"entityGuid"`
-		Events     struct {
-			ValidEvents *struct {
-				From  string `json:"from"`
-				Where string `json:"where"`
-			} `json:"validEvents"`
-			GoodEvents *struct {
-				From  string `json:"from"`
-				Where string `json:"where"`
-			} `json:"goodEvents"`
-			BadEvents *struct {
-				From  string `json:"from"`
-				Where string `json:"where"`
-			} `json:"badEvents"`
-		} `json:"events"`
+	searchFilter := fmt.Sprintf("domain = 'EXT' AND type = 'SERVICE_LEVEL' AND accountId = %d", accountID)
+
+	type entityTag struct {
+		Key    string   `json:"key"`
+		Values []string `json:"values"`
+	}
+	type sliOutline struct {
+		GUID string      `json:"guid"`
+		Name string      `json:"name"`
+		Tags []entityTag `json:"tags"`
+	}
+	type searchPage struct {
+		Actor struct {
+			EntitySearch struct {
+				Results struct {
+					Entities   []sliOutline `json:"entities"`
+					NextCursor string       `json:"nextCursor"`
+				} `json:"results"`
+			} `json:"entitySearch"`
+		} `json:"actor"`
 	}
 
-	type page struct {
-		Actor struct {
-			Account struct {
-				ServiceLevels struct {
-					ServiceLevelIndicators struct {
-						NextCursor string     `json:"nextCursor"`
-						Entities   []sliEntry `json:"entities"`
-					} `json:"serviceLevelIndicators"`
-				} `json:"serviceLevels"`
-			} `json:"account"`
-		} `json:"actor"`
+	tagValue := func(tags []entityTag, key string) string {
+		for _, t := range tags {
+			if t.Key == key && len(t.Values) > 0 {
+				return t.Values[0]
+			}
+		}
+		return ""
 	}
 
 	var findings []Finding
 
 	err := paginate(ctx, func(cursor string) (string, error) {
-		var resp page
+		var resp searchPage
 		vars := map[string]interface{}{
-			"accountId": accountID,
-			"cursor":    entitySearchCursor(cursor),
+			"searchQuery": searchFilter,
+			"cursor":      entitySearchCursor(cursor),
 		}
 		if err := ng.QueryWithResponseAndContext(ctx, query, vars, &resp); err != nil {
 			return "", err
 		}
 
-		for _, sli := range resp.Actor.Account.ServiceLevels.ServiceLevelIndicators.Entities {
-			if sli.EntityGUID != "" {
+		for _, sli := range resp.Actor.EntitySearch.Results.Entities {
+			entityGUID := tagValue(sli.Tags, "entityGuid")
+			if entityGUID != "" {
 				findings = append(findings, Finding{
 					AssetType: "service_level",
 					AssetName: sli.Name,
 					AssetID:   sli.GUID,
-					Location:  "monitored entity (entityGuid field)",
+					Location:  "monitored entity (entityGuid tag)",
 					IDType:    "entityGuid",
-					IDValue:   sli.EntityGUID,
+					IDValue:   entityGUID,
 				})
-			}
-
-			type eventClause struct {
-				label string
-				where string
-			}
-			var clauses []eventClause
-			if sli.Events.ValidEvents != nil && sli.Events.ValidEvents.Where != "" {
-				clauses = append(clauses, eventClause{"validEvents.where", sli.Events.ValidEvents.Where})
-			}
-			if sli.Events.GoodEvents != nil && sli.Events.GoodEvents.Where != "" {
-				clauses = append(clauses, eventClause{"goodEvents.where", sli.Events.GoodEvents.Where})
-			}
-			if sli.Events.BadEvents != nil && sli.Events.BadEvents.Where != "" {
-				clauses = append(clauses, eventClause{"badEvents.where", sli.Events.BadEvents.Where})
-			}
-
-			for _, clause := range clauses {
-				for _, m := range ScanText(clause.where, "events: "+clause.label) {
-					findings = append(findings, Finding{
-						AssetType: "service_level",
-						AssetName: sli.Name,
-						AssetID:   sli.GUID,
-						Location:  m.Location,
-						IDType:    m.IDType,
-						IDValue:   m.IDValue,
-					})
-				}
 			}
 		}
 
-		return resp.Actor.Account.ServiceLevels.ServiceLevelIndicators.NextCursor, nil
+		return resp.Actor.EntitySearch.Results.NextCursor, nil
 	})
 
 	return findings, err

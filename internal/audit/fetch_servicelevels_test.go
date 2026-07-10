@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// sliResp builds a mock actor.account.serviceLevels.serviceLevelIndicators response.
+// sliResp builds a mock entitySearch response for service level entities.
+// Each entry map may have "guid", "name", and "entityGuid" keys.
 func sliResp(nextCursor string, entries ...map[string]interface{}) string {
 	entities := "["
 	for i, e := range entries {
@@ -15,14 +16,14 @@ func sliResp(nextCursor string, entries ...map[string]interface{}) string {
 		guid, _ := e["guid"].(string)
 		name, _ := e["name"].(string)
 		entityGUID, _ := e["entityGuid"].(string)
-		eventsJSON, _ := e["events"].(string)
-		if eventsJSON == "" {
-			eventsJSON = "{}"
+		tagsJSON := `[]`
+		if entityGUID != "" {
+			tagsJSON = `[{"key":"entityGuid","values":["` + entityGUID + `"]}]`
 		}
-		entities += `{"guid":"` + guid + `","name":"` + name + `","entityGuid":"` + entityGUID + `","events":` + eventsJSON + `}`
+		entities += `{"guid":"` + guid + `","name":"` + name + `","tags":` + tagsJSON + `}`
 	}
 	entities += "]"
-	return `{"actor":{"account":{"serviceLevels":{"serviceLevelIndicators":{"nextCursor":"` + nextCursor + `","entities":` + entities + `}}}}}`
+	return `{"actor":{"entitySearch":{"results":{"entities":` + entities + `,"nextCursor":"` + nextCursor + `"}}}}`
 }
 
 func TestServiceLevelsAuditFetcher_EntityGUID(t *testing.T) {
@@ -53,32 +54,23 @@ func TestServiceLevelsAuditFetcher_EntityGUID(t *testing.T) {
 	if f.IDValue != "MONITORED-ENTITY-GUID-42" {
 		t.Errorf("IDValue = %q, want MONITORED-ENTITY-GUID-42", f.IDValue)
 	}
+	if f.Location != "monitored entity (entityGuid tag)" {
+		t.Errorf("Location = %q, unexpected", f.Location)
+	}
 }
 
-func TestServiceLevelsAuditFetcher_HardcodedIDInWhereClause(t *testing.T) {
-	events := `{"validEvents":{"from":"Transaction","where":"appId = 77777"},"goodEvents":{"from":"Transaction","where":"appId = 77777 AND error IS FALSE"}}`
+func TestServiceLevelsAuditFetcher_NoEntityGUIDTag(t *testing.T) {
+	// SLI without an entityGuid tag should produce zero findings (nothing to report).
 	resp := sliResp("",
-		map[string]interface{}{"guid": "SLI-2", "name": "Payments SLO", "entityGuid": "", "events": events},
+		map[string]interface{}{"guid": "SLI-2", "name": "Payments SLO"},
 	)
 
 	findings, err := (&serviceLevelsAuditFetcher{}).Fetch(context.Background(), newMock(resp), 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// appId = 77777 in validEvents AND goodEvents — 2 separate findings (different locations)
-	if len(findings) == 0 {
-		t.Fatal("expected findings from WHERE clause scan, got 0")
-	}
-	for _, f := range findings {
-		if f.AssetType != "service_level" {
-			t.Errorf("AssetType = %q, want service_level", f.AssetType)
-		}
-		if f.IDType != "appId" {
-			t.Errorf("IDType = %q, want appId", f.IDType)
-		}
-		if f.IDValue != "77777" {
-			t.Errorf("IDValue = %q, want 77777", f.IDValue)
-		}
+	if len(findings) != 0 {
+		t.Errorf("got %d findings, want 0", len(findings))
 	}
 }
 
@@ -102,10 +94,10 @@ func TestServiceLevelsAuditFetcher_APIError(t *testing.T) {
 
 func TestServiceLevelsAuditFetcher_Pagination(t *testing.T) {
 	page1 := sliResp("cur2",
-		map[string]interface{}{"guid": "SLI-A", "name": "A", "entityGuid": ""},
+		map[string]interface{}{"guid": "SLI-A", "name": "A", "entityGuid": "GUID-A"},
 	)
 	page2 := sliResp("",
-		map[string]interface{}{"guid": "SLI-B", "name": "B", "entityGuid": ""},
+		map[string]interface{}{"guid": "SLI-B", "name": "B", "entityGuid": "GUID-B"},
 	)
 
 	mock := newMock(page1, page2)
@@ -113,8 +105,8 @@ func TestServiceLevelsAuditFetcher_Pagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(findings) != 0 {
-		t.Errorf("got %d findings, want 0", len(findings))
+	if len(findings) != 2 {
+		t.Errorf("got %d findings, want 2", len(findings))
 	}
 	if mock.calls() != 2 {
 		t.Errorf("expected 2 API calls (2 pages), got %d", mock.calls())
