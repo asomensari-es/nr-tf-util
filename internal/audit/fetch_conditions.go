@@ -7,8 +7,10 @@ import (
 	"github.com/asomensari-es/nr-tf-util/internal/resources"
 )
 
-// conditionsAuditFetcher scans all NRQL alert conditions for hardcoded IDs
-// in their NRQL query strings.
+// conditionsAuditFetcher scans all NRQL alert conditions in a single pass,
+// emitting findings for both hardcoded ID references and disabled conditions.
+// Combining both checks avoids two full nrqlConditionsSearch sweeps — a
+// meaningful saving on large accounts that have thousands of conditions.
 type conditionsAuditFetcher struct{}
 
 func (f *conditionsAuditFetcher) Name() string { return "nrql_conditions" }
@@ -23,6 +25,7 @@ query($accountId: Int!, $cursor: String) {
           nrqlConditions {
             id
             name
+            enabled
             nrql { query }
           }
           nextCursor
@@ -38,9 +41,10 @@ query($accountId: Int!, $cursor: String) {
 				Alerts struct {
 					NrqlConditionsSearch struct {
 						NrqlConditions []struct {
-							ID   string `json:"id"`
-							Name string `json:"name"`
-							NRQL struct {
+							ID      string `json:"id"`
+							Name    string `json:"name"`
+							Enabled bool   `json:"enabled"`
+							NRQL    struct {
 								Query string `json:"query"`
 							} `json:"nrql"`
 						} `json:"nrqlConditions"`
@@ -60,11 +64,24 @@ query($accountId: Int!, $cursor: String) {
 			return "", err
 		}
 		for _, c := range resp.Actor.Account.Alerts.NrqlConditionsSearch.NrqlConditions {
+			assetID := fmt.Sprintf("%d:%s", accountID, c.ID)
+
+			if !c.Enabled {
+				findings = append(findings, Finding{
+					AssetType:  "nrql_condition",
+					AssetName:  c.Name,
+					AssetID:    assetID,
+					NRQLQuery:  c.NRQL.Query,
+					Location:   "condition configuration",
+					Suggestion: "Condition is disabled — enable it or remove it to reduce policy noise",
+				})
+			}
+
 			for _, m := range ScanText(c.NRQL.Query, "condition query") {
 				findings = append(findings, Finding{
 					AssetType: "nrql_condition",
 					AssetName: c.Name,
-					AssetID:   fmt.Sprintf("%d:%s", accountID, c.ID),
+					AssetID:   assetID,
 					NRQLQuery: c.NRQL.Query,
 					Location:  m.Location,
 					IDType:    m.IDType,

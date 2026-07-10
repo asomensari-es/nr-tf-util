@@ -48,7 +48,7 @@ func main() {
 		outDir     = flag.String("out", "./output", "Root directory for generated files (import mode only)")
 		rateLimit  = flag.Int("rate-limit", 25, "Max API requests per second")
 		maxRetries = flag.Int("max-retries", 3, "Max retries for failed API calls")
-		timeout    = flag.Duration("timeout", 5*time.Minute, "Per-account scan timeout")
+		timeout    = flag.Duration("timeout", 15*time.Minute, "Per-account scan timeout")
 		dryRun     = flag.Bool("dry-run", false, "Print what would be written without writing files (import mode only)")
 		verbose    = flag.Bool("verbose", false, "Show per-fetcher timing details")
 		quiet      = flag.Bool("quiet", false, "Suppress all non-error output")
@@ -100,7 +100,7 @@ FILTERING
     service_levels           workloads
 
   Audit mode asset types:
-    dashboards               nrql_conditions
+    dashboards               nrql_conditions     (covers disabled checks too)
     workloads                service_levels
     workflows                synthetics_monitors
     legacy_conditions        (notice only — NerdGraph API removed)
@@ -125,7 +125,7 @@ BEHAVIOUR
   --quiet               Suppress all non-error output
   --rate-limit <n>      Max API requests per second (default: 25)
   --max-retries <n>     Max retries on API failure (default: 3)
-  --timeout <duration>  Per-account timeout, e.g. 2m30s (default: 5m)
+  --timeout <duration>  Per-account timeout, e.g. 2m30s (default: 15m)
 
 EXAMPLES — audit mode
   export NEW_RELIC_API_KEY=NRAK-...
